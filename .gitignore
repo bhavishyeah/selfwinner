@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 .env
+.env.*
+!.env.example
+# workflow run artifacts (snapshots, notes)
+.agents/
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

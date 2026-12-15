@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getBundles } from '../services/notesService';
-import authService from '../services/authService';
 
 // Assuming Bundle interface matches your data structure
 interface Bundle {
@@ -28,7 +27,6 @@ const Bundles: React.FC = () => {
     sort: 'newest' as 'newest' | 'price-low' | 'price-high'
   });
 
-  const isAdmin = authService.isAdmin();
 
   // // Animation Observer
   // useEffect(() => {
@@ -57,7 +55,7 @@ const Bundles: React.FC = () => {
     try {
       // customized fetch for bundles
       const data = await getBundles(filters); 
-      setBundles(data);
+      setBundles(data as unknown as Bundle[]);
     } catch (error) {
       console.error('Load bundles error:', error);
     } finally {
@@ -88,14 +86,6 @@ const Bundles: React.FC = () => {
               >
                 <i className="fas fa-arrow-left mr-2" /> Back to Notes
               </button>
-              {isAdmin && (
-                <button
-                      onClick={() => navigate('/admin/bundles')}
-                  className="rounded-xl bg-gradient-to-r from-purple-600 to-violet-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-violet-200 hover:opacity-95"
-                >
-                                      <i className="fas fa-plus mr-2" /> Create Bundle
-                </button>
-                )}
             </div>
             
 

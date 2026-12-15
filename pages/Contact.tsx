@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import api from '../services/api';
 
 const Contact: React.FC = () => {
   const navigate = useNavigate();
@@ -27,11 +28,22 @@ const Contact: React.FC = () => {
     return () => revealElements.forEach((el) => revealObserver.unobserve(el));
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // TODO: Implement form submission logic
-    console.log('Form submitted:', formData);
-    alert('Thank you for contacting us! We will get back to you soon.');
+    setSending(true);
+    setResult(null);
+    try {
+      const { data } = await api.post('/contact', formData);
+      setResult({ ok: true, text: data?.message || 'Thank you for contacting us! We will get back to you soon.' });
+      setFormData({ name: '', college: '', email: '', phone: '', message: '' });
+    } catch (error: any) {
+      setResult({ ok: false, text: error?.response?.data?.message || 'Could not send your message. Please try again.' });
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -185,6 +197,9 @@ const Contact: React.FC = () => {
                 <h3 className="text-2xl font-heading text-secondary mb-6 relative z-10">Send us a message</h3>
                 
                 <form onSubmit={handleSubmit} className="space-y-6 relative z-10">
+            {result && (
+              <div role="status" className={`rounded-lg px-4 py-3 text-sm font-medium ${result.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>{result.text}</div>
+            )}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {/* Name */}
                     <label className="block space-y-2">
@@ -265,9 +280,10 @@ const Contact: React.FC = () => {
                     <span className="hidden md:block text-xs text-slate-400">Usually replies within 2 hours.</span>
                     <button 
                       type="submit"
+                      disabled={sending}
                       className="w-full md:w-auto px-8 h-12 bg-primary hover:bg-primary-hover text-white font-bold rounded-xl shadow-lg hover:shadow-glow transform hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2"
                     >
-                      <span>Send Message</span>
+                      <span>{sending ? 'Sending...' : 'Send Message'}</span>
                       <span className="material-symbols-outlined text-lg">send</span>
                     </button>
                   </div>

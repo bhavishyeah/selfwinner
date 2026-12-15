@@ -1,20 +1,131 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# SelfWinner
 
-# Run and deploy your AI Studio app
+A marketplace for student notes. Students browse notes and bundles, pay with Razorpay and read the purchased PDFs in a protected viewer. Admins manage notes, bundles, coupons, users, refunds, notifications and settings.
 
-This contains everything you need to run your app locally.
+- Frontend: React 19 + Vite 6 (repository root). Hosted on Vercel.
+- Backend: Node + Express 4 (`backend/`). Hosted on Railway.
+- Database: Supabase Postgres, reached directly with `pg`. The app has its own `users` table and its own JWT login. Supabase Auth is not used.
+- Files: Supabase Storage, one private bucket for PDFs. Only the backend holds the service-role key. PDFs are served by the backend viewer route, never by a storage URL.
 
-View your app in AI Studio: https://ai.studio/apps/temp/1
+## Run locally
 
-## Run Locally
+Prerequisite: Node.js 20 or newer.
 
-**Prerequisites:**  Node.js
+1. Frontend: `npm install`, copy `.env.example` to `.env.local`, fill it in, then `npm run dev`.
+2. Backend: `cd backend`, `npm install`, copy `backend/.env.example` to `backend/.env`, fill it in, then `npm run dev` (or `npm start`).
+3. Prepare the database once per Supabase project: `npm run db:migrate`, then `npm run db:storage`, then `npm run db:check` (all in `backend/`).
 
+The server refuses to start and lists every missing variable by name when a required one is empty.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Scripts
+
+Root (frontend):
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Vite dev server |
+| `npm run build` | Production build into `dist/` |
+| `npm run preview` | Serve the built bundle |
+| `npm test` | Frontend tests (vitest, jsdom) |
+
+`backend/`:
+
+| Script | Purpose |
+| --- | --- |
+| `npm start` / `npm run dev` | Run the API (`node server.js` / nodemon) |
+| `npm test` | All backend tests on an embedded Postgres, no Docker needed |
+| `npm run test:bug-condition`, `test:preservation`, `test:db` | Test subsets |
+| `npm run test:supabase-dev` | Tests against the DEV Supabase project (needs `backend/.env.test`) |
+| `npm run db:status` | List applied and pending migrations |
+| `npm run db:migrate` | Apply pending migrations to the database in `DATABASE_URL` |
+| `npm run db:storage` | Create the private notes bucket |
+| `npm run db:check` | Check that every `public` table has RLS enabled with no policies, and that the bucket is private |
+| `npm run db:info` | Show connection info |
+
+## Environment variables
+
+Names only. Never commit values. `.env`, `.env.local` and `.env.test` are git-ignored; only `.env.example` files are tracked.
+
+### Vercel (frontend, public)
+
+These are compiled into the browser bundle, so they must never hold a secret. No Supabase variable of any kind goes to Vercel.
+
+| Name | Set in | Public or secret |
+| --- | --- | --- |
+| `VITE_API_URL` | Vercel (Production, and Preview if used) | Public. The Railway public URL plus `/api` |
+| `VITE_GOOGLE_CLIENT_ID` | Vercel | Public |
+| `VITE_RAZORPAY_KEY_ID` | Vercel | Public (key id only, never the secret) |
+
+### Railway (backend)
+
+Root directory `backend`. Required names are checked at startup by `backend/config/env.js`.
+
+| Name | Required | Public or secret | Notes |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | yes | Secret | Supabase **session pooler** string, port 5432 |
+| `DATABASE_CA_CERT` | no | Public | Path to the Supabase CA certificate, relative to `backend/`. Enables TLS verification |
+| `SUPABASE_URL` | yes | Public | `https://<project-ref>.supabase.co`, no path |
+| `SUPABASE_SERVICE_ROLE_KEY` | yes | Secret | Server only |
+| `SUPABASE_NOTES_BUCKET` | yes | Public | Name of the private bucket |
+| `JWT_SECRET` | yes | Secret | |
+| `RAZORPAY_KEY_ID` | yes | Public | |
+| `RAZORPAY_KEY_SECRET` | yes | Secret | |
+| `GOOGLE_CLIENT_ID` | yes | Public | Same client as `VITE_GOOGLE_CLIENT_ID` |
+| `EMAIL_HOST` | yes | Public | |
+| `EMAIL_PORT` | yes | Public | |
+| `EMAIL_SECURE` | yes | Public | |
+| `EMAIL_USER` | yes | Secret | |
+| `EMAIL_PASSWORD` | yes | Secret | |
+| `FRONTEND_URL` | yes | Public | Vercel production URL. Comma-separated for previews or a custom domain. CORS allows only these origins |
+| `NODE_ENV` | yes | Public | `production` |
+| `EMAIL_FROM`, `EMAIL_REPLY_TO` | no | Public | Mail headers |
+| `CONTACT_NOTIFY_EMAIL` | no | Public | Defaults to `EMAIL_USER` |
+| `EMAIL_IMAGE_BASE_URL` | no | Public | Defaults to `FRONTEND_URL` |
+| `PORT` | provided | Public | Set by Railway. The server listens on it (falls back to 5000 locally) |
+
+Do not set `MONGODB_URI` or any `CLOUDINARY_*` variable anywhere. They are no longer used.
+
+### Local only
+
+| Name | Where | Notes |
+| --- | --- | --- |
+| `backend/.env` | your machine | Same names as the Railway table |
+| `.env.local` | your machine | Same names as the Vercel table |
+| `backend/.env.test` | your machine | DEV Supabase project, used only by `npm run test:supabase-dev` |
+
+## Deployment
+
+Config files in the repository:
+
+- `vercel.json`: framework Vite, build `vite build`, output `dist`, and a rewrite of all paths to `/index.html`. The app uses `HashRouter` (`App.tsx`), so deep links look like `/#/bundles/<id>` and the rewrite is a harmless safety net.
+- `backend/railway.json`: root directory `backend`, build `npm ci`, start `npm start`, health check `GET /api/health`, restart on failure. Set the service root directory to `backend` in the Railway dashboard. Express uses `trust proxy` = 1 so logs and the rate limiter see the real client IP.
+
+Steps (the ones marked "you" need your accounts and secrets):
+
+1. You: upgrade the Supabase project (Mumbai, `ap-south-1`) from Free to Pro before the production cutover. Free projects pause after about a week of inactivity.
+2. You: create the Railway and Vercel projects. Set the root directory of the Railway service to `backend`.
+3. You: paste the variables from the tables above into each dashboard.
+4. You: add the Vercel domain to the Google OAuth authorized JavaScript origins.
+5. You: set the Razorpay live keys, and the webhook if you use one, to the Railway URL.
+6. You: confirm the mail provider accepts the Railway egress.
+7. You: confirm the proxy depth (real client IP in Railway logs and the audit log). Keep `trust proxy` at 1 if it is right.
+8. Production database: apply migrations and the bucket only after an explicit go-ahead, with a production env file you supply: `npm run db:migrate`, `npm run db:storage`, then `npm run db:check` in `backend/`. Nothing in this repository writes to production on its own.
+9. Create the first admin: `node makeAdmin.js <email>` in `backend/`, after that user has registered.
+10. Deploy, then run the smoke test below.
+
+### Deployment smoke test (staging, then production)
+
+- CORS accepts only the Vercel origin and returns 403 for others.
+- The built frontend bundle contains no Supabase key, `DATABASE_URL` or server secret (search `dist/` for them).
+- The startup check passes: every `public` table has RLS enabled with no policies, and the notes bucket exists and is private (`npm run db:check`).
+- Login and Google sign-in work.
+- Buy a test note with Razorpay test keys.
+- Open the PDF through the viewer, and confirm no storage location appears in any response.
+- Open the admin panel and export the audit log.
+- Railway logs show real client IPs and no secrets.
+
+## Notes
+
+- Creator role: not implemented. Only `user` and `admin` roles exist.
+- PDFs: the Cloudinary PDF import was skipped by decision. Upload fresh PDFs through the admin panel.
+- Rollback: revert the deployment commits and redeploy. No data copy is involved.

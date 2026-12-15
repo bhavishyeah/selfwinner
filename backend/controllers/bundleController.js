@@ -1,38 +1,33 @@
-const Bundle = require('../models/bundleModel');
-const Note = require('../models/noteModel');
-const Purchase = require('../models/purchaseModel');
+const bundleRepo = require('../repositories/bundleRepo');
+const noteRepo = require('../repositories/noteRepo');
+const { withTransaction } = require('../config/db');
+const { logAdminAction } = require('../utils/auditLog');
+const entitlement = require('../utils/entitlement');
+const { cleanFilters } = require('../utils/cleanFilters');
+const { respondDbError } = require('../utils/dbErrors');
+
+// De-duplicated note ids (the bundle_notes primary key allows each note once), in input order.
+const uniqueNoteIds = (noteIds) => [...new Set(noteIds.map(String))];
+
+// All ids must be active notes.
+const allNotesActive = async (noteIds) =>
+  Array.isArray(noteIds) && (await noteRepo.countActiveByIds(uniqueNoteIds(noteIds))) === uniqueNoteIds(noteIds).length;
+
+const BUNDLE_STATUSES = ['active', 'inactive'];
+const validPrice = (value) => (typeof value === 'number' || typeof value === 'string') && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0;
 
 // @desc    Get all bundles
 // @route   GET /api/bundles
 // @access  Public
 exports.getAllBundles = async (req, res) => {
   try {
-    const { college, course, semester } = req.query;
+    const bundles = await bundleRepo.list(cleanFilters(req.query));
 
-    // Build query
-    let query = { status: 'active' };
-
-    if (college) query.college = college;
-    if (course) query.course = course;
-    if (semester) query.semester = semester;
-
-    const bundles = await Bundle.find(query)
-      .populate('noteIds', 'title subject price')
-      .populate('createdBy', 'email role')
-      .sort({ createdAt: -1 });
-
-    // If user is logged in, check access for each bundle
+    // If user is logged in, check access for each bundle (one query for the whole page; free bundles are open)
     let bundlesWithAccess = bundles;
     if (req.user) {
-      bundlesWithAccess = await Promise.all(bundles.map(async (bundle) => {
-        const bundleObj = bundle.toObject();
-        
-        // Check if purchased
-        const hasAccess = await Purchase.hasAccess(req.user.id, bundle._id, 'bundle');
-        bundleObj.hasAccess = hasAccess;
-        
-        return bundleObj;
-      }));
+      const accessible = await entitlement.accessibleBundleIds(req.user, bundles);
+      bundlesWithAccess = bundles.map((bundle) => ({ ...bundle, hasAccess: accessible.has(bundle.id) }));
     }
 
     res.status(200).json({
@@ -42,10 +37,10 @@ exports.getAllBundles = async (req, res) => {
     });
   } catch (error) {
     console.error('Get bundles error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -55,9 +50,7 @@ exports.getAllBundles = async (req, res) => {
 // @access  Public
 exports.getBundle = async (req, res) => {
   try {
-    const bundle = await Bundle.findById(req.params.id)
-      .populate('noteIds', 'title description subject price')
-      .populate('createdBy', 'email role');
+    const bundle = await bundleRepo.findById(req.params.id, { withDescription: true });
 
     if (!bundle) {
       return res.status(404).json({
@@ -66,12 +59,19 @@ exports.getBundle = async (req, res) => {
       });
     }
 
-    const bundleObj = bundle.toObject();
+    // Inactive bundles look missing to everyone except admins.
+    if (!entitlement.isVisibleTo(req.user, bundle)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Bundle not found'
+      });
+    }
+
+    const bundleObj = { ...bundle };
 
     // Check access if user is logged in
     if (req.user) {
-      const hasAccess = await Purchase.hasAccess(req.user.id, bundle._id, 'bundle');
-      bundleObj.hasAccess = hasAccess;
+      bundleObj.hasAccess = await entitlement.hasBundleAccess(req.user, bundle);
     }
 
     res.status(200).json({
@@ -80,10 +80,10 @@ exports.getBundle = async (req, res) => {
     });
   } catch (error) {
     console.error('Get bundle error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -96,10 +96,17 @@ exports.createBundle = async (req, res) => {
     const { title, description, price, noteIds, college, course, semester } = req.body;
 
     // Validation
-    if (!title || !description || !price || !noteIds || !college || !course || !semester) {
+    if (!title || !description || price === undefined || price === null || price === '' || !noteIds || !college || !course || !semester) {
       return res.status(400).json({
         success: false,
         message: 'Please provide all required fields'
+      });
+    }
+
+    if (!validPrice(price)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Price must be a number of 0 or more'
       });
     }
 
@@ -111,40 +118,43 @@ exports.createBundle = async (req, res) => {
     }
 
     // Verify all notes exist
-    const notes = await Note.find({ _id: { $in: noteIds }, status: 'active' });
-    if (notes.length !== noteIds.length) {
+    if (!(await allNotesActive(noteIds))) {
       return res.status(400).json({
         success: false,
         message: 'Some notes not found or inactive'
       });
     }
 
-    // Create bundle
-    const bundle = await Bundle.create({
-      title,
-      description,
-      price,
-      noteIds,
-      college,
-      course,
-      semester,
-      createdBy: req.user.id
+    // Create bundle (bundle row and its notes in one transaction)
+    const bundle = await withTransaction(async (tx) => {
+      const created = await bundleRepo.create(
+        {
+          title,
+          description,
+          price,
+          noteIds: uniqueNoteIds(noteIds),
+          college,
+          course,
+          semester,
+          createdBy: req.user.id
+        },
+        tx
+      );
+      await logAdminAction(req, 'BUNDLE_CREATED', { type: 'bundle', id: created.id }, { title, price, noteCount: uniqueNoteIds(noteIds).length }, tx);
+      return created;
     });
-
-    const populatedBundle = await Bundle.findById(bundle._id)
-      .populate('noteIds', 'title subject price');
 
     res.status(201).json({
       success: true,
       message: 'Bundle created successfully',
-      bundle: populatedBundle
+      bundle
     });
   } catch (error) {
     console.error('Create bundle error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -154,11 +164,11 @@ exports.createBundle = async (req, res) => {
 // @access  Private (Admin only)
 exports.updateBundle = async (req, res) => {
   try {
-    const { title, description, price, noteIds, status } = req.body;
+    const { title, description, price, noteIds, status, college, course, semester } = req.body;
 
-    let bundle = await Bundle.findById(req.params.id);
+    const existing = await bundleRepo.findById(req.params.id);
 
-    if (!bundle) {
+    if (!existing) {
       return res.status(404).json({
         success: false,
         message: 'Bundle not found'
@@ -166,27 +176,44 @@ exports.updateBundle = async (req, res) => {
     }
 
     // Update fields
-    if (title) bundle.title = title;
-    if (description) bundle.description = description;
-    if (price !== undefined) bundle.price = price;
-    if (status) bundle.status = status;
-    
+    const fields = {};
+    if (title) fields.title = title;
+    if (description) fields.description = description;
+    if (price !== undefined) {
+      if (!validPrice(price)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Price must be a number of 0 or more'
+        });
+      }
+      fields.price = price;
+    }
+    if (college) fields.college = college;
+    if (course) fields.course = course;
+    if (semester) fields.semester = semester;
+    if (status) {
+      if (!BUNDLE_STATUSES.includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid status' });
+      }
+      fields.status = status;
+    }
+
     if (noteIds) {
       // Verify all notes exist
-      const notes = await Note.find({ _id: { $in: noteIds }, status: 'active' });
-      if (notes.length !== noteIds.length) {
+      if (!(await allNotesActive(noteIds))) {
         return res.status(400).json({
           success: false,
           message: 'Some notes not found or inactive'
         });
       }
-      bundle.noteIds = noteIds;
+      fields.noteIds = uniqueNoteIds(noteIds);
     }
 
-    await bundle.save();
-
-    const updatedBundle = await Bundle.findById(bundle._id)
-      .populate('noteIds', 'title subject price');
+    const updatedBundle = await withTransaction(async (tx) => {
+      await bundleRepo.update(req.params.id, fields, tx);
+      await logAdminAction(req, 'BUNDLE_UPDATED', { type: 'bundle', id: req.params.id }, { changed: Object.keys(fields) }, tx);
+      return bundleRepo.findById(req.params.id, {}, tx);
+    });
 
     res.status(200).json({
       success: true,
@@ -195,10 +222,10 @@ exports.updateBundle = async (req, res) => {
     });
   } catch (error) {
     console.error('Update bundle error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -208,16 +235,18 @@ exports.updateBundle = async (req, res) => {
 // @access  Private (Admin only)
 exports.deleteBundle = async (req, res) => {
   try {
-    const bundle = await Bundle.findById(req.params.id);
+    const deleted = await withTransaction(async (tx) => {
+      const removed = await bundleRepo.delete(req.params.id, tx);
+      if (removed) await logAdminAction(req, 'BUNDLE_DELETED', { type: 'bundle', id: req.params.id }, {}, tx);
+      return removed;
+    });
 
-    if (!bundle) {
+    if (!deleted) {
       return res.status(404).json({
         success: false,
         message: 'Bundle not found'
       });
     }
-
-    await bundle.deleteOne();
 
     res.status(200).json({
       success: true,
@@ -225,10 +254,10 @@ exports.deleteBundle = async (req, res) => {
     });
   } catch (error) {
     console.error('Delete bundle error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -240,7 +269,7 @@ exports.addNoteToBundle = async (req, res) => {
   try {
     const { noteId } = req.body;
 
-    const bundle = await Bundle.findById(req.params.id);
+    const bundle = await bundleRepo.findById(req.params.id);
 
     if (!bundle) {
       return res.status(404).json({
@@ -250,7 +279,7 @@ exports.addNoteToBundle = async (req, res) => {
     }
 
     // Check if note exists
-    const note = await Note.findById(noteId);
+    const note = await noteRepo.findById(noteId);
     if (!note || note.status !== 'active') {
       return res.status(404).json({
         success: false,
@@ -258,19 +287,20 @@ exports.addNoteToBundle = async (req, res) => {
       });
     }
 
-    // Check if note already in bundle
-    if (bundle.noteIds.includes(noteId)) {
+    // Check if note already in bundle (the primary key rejects duplicates)
+    const result = await withTransaction(async (tx) => {
+      const added = await bundleRepo.addNote(bundle.id, note.id, tx);
+      if (added === 'added') await logAdminAction(req, 'BUNDLE_NOTE_ADDED', { type: 'bundle', id: bundle.id }, { noteId: note.id }, tx);
+      return added;
+    });
+    if (result === 'exists') {
       return res.status(400).json({
         success: false,
         message: 'Note already in bundle'
       });
     }
 
-    bundle.noteIds.push(noteId);
-    await bundle.save();
-
-    const updatedBundle = await Bundle.findById(bundle._id)
-      .populate('noteIds', 'title subject price');
+    const updatedBundle = await bundleRepo.findById(bundle.id);
 
     res.status(200).json({
       success: true,
@@ -279,10 +309,10 @@ exports.addNoteToBundle = async (req, res) => {
     });
   } catch (error) {
     console.error('Add note to bundle error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -294,7 +324,7 @@ exports.removeNoteFromBundle = async (req, res) => {
   try {
     const { noteId } = req.params;
 
-    const bundle = await Bundle.findById(req.params.id);
+    const bundle = await bundleRepo.findById(req.params.id);
 
     if (!bundle) {
       return res.status(404).json({
@@ -304,11 +334,12 @@ exports.removeNoteFromBundle = async (req, res) => {
     }
 
     // Remove note from bundle
-    bundle.noteIds = bundle.noteIds.filter(id => id.toString() !== noteId);
-    await bundle.save();
+    await withTransaction(async (tx) => {
+      const removed = await bundleRepo.removeNote(bundle.id, noteId, tx);
+      if (removed) await logAdminAction(req, 'BUNDLE_NOTE_REMOVED', { type: 'bundle', id: bundle.id }, { noteId }, tx);
+    });
 
-    const updatedBundle = await Bundle.findById(bundle._id)
-      .populate('noteIds', 'title subject price');
+    const updatedBundle = await bundleRepo.findById(bundle.id);
 
     res.status(200).json({
       success: true,
@@ -317,10 +348,10 @@ exports.removeNoteFromBundle = async (req, res) => {
     });
   } catch (error) {
     console.error('Remove note from bundle error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };

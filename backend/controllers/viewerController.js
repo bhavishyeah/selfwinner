@@ -1,117 +1,128 @@
 const jwt = require('jsonwebtoken');
-const Note = require('../models/noteModel');
-const Bundle = require('../models/bundleModel');
-const Purchase = require('../models/purchaseModel');
+const noteRepo = require('../repositories/noteRepo');
+const userRepo = require('../repositories/userRepo');
+const storage = require('../services/storage');
+const entitlement = require('../utils/entitlement');
+const { respondDbError } = require('../utils/dbErrors');
+const { getJwtSecret } = require('../utils/jwt');
+
+const VIEWER_AUDIENCE = 'pdf-view';
+const VIEWER_TOKEN_TTL_SECONDS = 60;
+
+// Issue a 60 s viewer token for one note. The caller is logged in (protect); the token is bound to
+// the user and note and cannot be used as a login token (aud 'pdf-view').
+exports.createViewerToken = async (req, res) => {
+  try {
+    const note = await noteRepo.findById(req.params.id);
+    if (!note || !entitlement.isVisibleTo(req.user, note)) {
+      return res.status(404).json({ success: false, message: 'Note not found' });
+    }
+    if (!(await entitlement.hasAccess(req.user, note))) {
+      return res.status(403).json({ success: false, message: 'Access denied. Purchase required.' });
+    }
+    const token = jwt.sign({ userId: req.user.id, noteId: note.id }, getJwtSecret(), {
+      audience: VIEWER_AUDIENCE,
+      expiresIn: VIEWER_TOKEN_TTL_SECONDS
+    });
+    res.status(200).json({ success: true, token, expiresIn: VIEWER_TOKEN_TTL_SECONDS });
+  } catch (error) {
+    console.error('Viewer token error:', error.message);
+    if (respondDbError(res, error)) return;
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+};
+
+// Resolves the caller: the Authorization header (login JWT) when present, otherwise ?token= which
+// must be a viewer token for this note. Returns the user id or null.
+const callerId = (req, noteId) => {
+  const header = req.headers.authorization;
+  try {
+    if (header && header.startsWith('Bearer')) {
+      return jwt.verify(header.split(' ')[1], getJwtSecret()).userId || null;
+    }
+    const token = req.query.token;
+    if (typeof token !== 'string' || !token) return null;
+    const decoded = jwt.verify(token, getJwtSecret(), { audience: VIEWER_AUDIENCE });
+    return decoded.noteId === noteId ? decoded.userId : null;
+  } catch (error) {
+    return null;
+  }
+};
 
 // Stream note PDF with access verification
 exports.viewNote = async (req, res) => {
   try {
     const { id } = req.params;
-    
-    const token = req.query.token;
-    
-    console.log('📥 View note request:', { noteId: id, hasToken: !!token });
 
-    if (!token) {
-      console.log('❌ No token provided');
+    const userId = callerId(req, id);
+    if (!userId) {
       return res.status(401).json({
         success: false,
-        message: 'Not authorized, no token'
+        message: 'Not authorized, invalid or expired token'
       });
     }
 
-    let decoded;
-    try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET);
-      console.log('✅ Token verified, user:', decoded.userId);
-    } catch (error) {
-      console.log('❌ Invalid token:', error.message);
+    // The user must still exist and be active.
+    const user = await userRepo.findById(userId);
+    if (!user || !user.isActive) {
       return res.status(401).json({
         success: false,
-        message: 'Not authorized, invalid token'
+        message: 'Not authorized, invalid or expired token'
       });
     }
 
-    const userId = decoded.userId;
-
-    const note = await Note.findById(id);
-    if (!note) {
-      console.log('❌ Note not found:', id);
+    const note = await noteRepo.findById(id);
+    if (!note || !entitlement.isVisibleTo(user, note)) {
       return res.status(404).json({
         success: false,
         message: 'Note not found'
       });
     }
 
-    console.log('📄 Note found:', note.title, '- Price:', note.price);
-
-    let hasAccess = false;
-
-    if (note.price === 0) {
-      hasAccess = true;
-      console.log('✅ Free note - access granted');
-    } else {
-      const purchase = await Purchase.findOne({
-        userId,
-        itemType: 'note',
-        itemId: id,
-        status: 'completed'
-      });
-
-      if (purchase) {
-        hasAccess = true;
-        console.log('✅ Purchase found - access granted');
-      }
-
-      if (!hasAccess) {
-        const bundlePurchases = await Purchase.find({
-                    userId,
-          itemType: 'bundle',
-          status: 'completed'
-         }).select('itemId');
-
-        if (bundlePurchases.length > 0) {
-          const bundleIds = bundlePurchases.map((p) => p.itemId);
-          const hasBundleAccess = await Bundle.exists({
-            _id: { $in: bundleIds },
-            noteIds: id
-          });
-          if (hasBundleAccess) {
-            hasAccess = true;
-            console.log('✅ Note in purchased bundle - access granted');
-          }
-        }
-      }
-    }
-
-    if (!hasAccess) {
-      console.log('❌ Access denied - no purchase found');
+    if (!(await entitlement.hasAccess(user, note))) {
       return res.status(403).json({
         success: false,
         message: 'Access denied. Purchase required.'
       });
     }
 
-    // Increment view count
-    await Note.findByIdAndUpdate(id, {
-      $inc: { views: 1 }
-    });
-
-    // ✅ Build Cloudinary URL from pdfPath
-    if (!note.pdfPath) {
-      console.log('❌ No PDF path found for note:', id);
+    // View log row; the first view per user also bumps notes.views (one atomic UPDATE).
+    await noteRepo.recordView({ userId: user.id, noteId: note.id, ip: req.ip });
+    // The PDF is proxied from private Storage; no Storage URL is ever sent to the client.
+    const pdfPath = await noteRepo.getPdfPathById(note.id);
+    if (!pdfPath) {
+      console.log('No PDF path found for note:', id);
       return res.status(404).json({
         success: false,
         message: 'PDF file not found'
       });
     }
 
-    const cloudinaryUrl = `https://res.cloudinary.com/${process.env.CLOUDINARY_CLOUD_NAME}/raw/upload/${note.pdfPath}`;
-    console.log('✅ Redirecting to Cloudinary:', cloudinaryUrl);
-    res.redirect(cloudinaryUrl);
+    let pdfStream;
+    try {
+      pdfStream = await storage.streamObject(pdfPath);
+    } catch (storageError) {
+      if (storage.isNotFound(storageError)) {
+        return res.status(404).json({
+          success: false,
+          message: 'PDF file not found'
+        });
+      }
+      throw storageError;
+    }
 
+    res.status(200);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, no-store');
+    pdfStream.on('error', (streamError) => {
+      console.error('View note stream error:', streamError.message);
+      res.destroy(streamError);
+    });
+    pdfStream.pipe(res);
   } catch (error) {
     console.error('❌ View note error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
       message: 'Server error'
@@ -122,33 +133,7 @@ exports.viewNote = async (req, res) => {
 // Get list of accessible notes for user
 exports.getAccessibleNotes = async (req, res) => {
   try {
-    const userId = req.user.id;
-
-    const purchases = await Purchase.find({
-      userId,
-      status: 'completed'
-    });
-
-    const noteIds = purchases
-      .filter(p => p.itemType === 'note')
-      .map(p => p.itemId);
-
-    const bundlePurchases = purchases
-      .filter(p => p.itemType === 'bundle');
-
-    for (const purchase of bundlePurchases) {
-      const bundle = await Bundle.findById(purchase.itemId);
-      if (bundle && bundle.noteIds) {
-        noteIds.push(...bundle.noteIds);
-      }
-    }
-
-    const notes = await Note.find({
-      $or: [
-        { _id: { $in: noteIds } },
-        { price: 0 }
-      ]
-    });
+    const notes = await noteRepo.listAccessibleForUser(req.user.id);
 
     res.status(200).json({
       success: true,
@@ -156,6 +141,7 @@ exports.getAccessibleNotes = async (req, res) => {
     });
   } catch (error) {
     console.error('Get accessible notes error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
       message: 'Failed to get accessible notes'

@@ -1,5 +1,16 @@
 const jwt = require('jsonwebtoken');
-const User = require('../models/userModel');
+const userRepo = require('../repositories/userRepo');
+const { getJwtSecret } = require('../utils/jwt');
+
+// Loads the user for a verified token. A token whose 	v differs from users.token_version
+// (a missing tv counts as 0) is treated as revoked. tokenVersion is dropped before the user reaches handlers.
+const loadUser = async (decoded) => {
+  const found = await userRepo.findAuthById(decoded.userId);
+  if (!found) return null;
+  const { tokenVersion, ...user } = found;
+  if ((decoded.tv ?? 0) !== tokenVersion) return null;
+  return user;
+};
 
 // @desc    Protect routes - Verify JWT token
 const protect = async (req, res, next) => {
@@ -12,10 +23,11 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
 
       // Verify token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      const decoded = jwt.verify(token, getJwtSecret());
 
-      // Get user from token (exclude password)
-      req.user = await User.findById(decoded.userId).select('-password');
+      // Get user from token (the repository never returns the password hash).
+      // req.user carries both id and _id (same uuid string).
+      req.user = await loadUser(decoded);
 
       if (!req.user) {
         return res.status(401).json({
@@ -31,9 +43,6 @@ const protect = async (req, res, next) => {
           message: 'Account is deactivated'
         });
       }
-
-      // Attach user ID to request for easier access
-      req.user.id = req.user._id.toString();
 
       next();
     } catch (error) {
@@ -64,15 +73,12 @@ const optionalAuth = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
 
       // Verify token
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      const decoded = jwt.verify(token, getJwtSecret());
 
       // Get user from token
-      req.user = await User.findById(decoded.userId).select('-password');
+      req.user = await loadUser(decoded);
 
-      if (req.user && req.user.isActive) {
-        // Attach user ID to request
-        req.user.id = req.user._id.toString();
-      } else {
+      if (!(req.user && req.user.isActive)) {
         req.user = null;
       }
     } catch (error) {

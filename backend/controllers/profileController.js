@@ -1,11 +1,12 @@
-const Profile = require('../models/profileModel');
+const profileRepo = require('../repositories/profileRepo');
+const { respondDbError } = require('../utils/dbErrors');
 
 // @desc    Get user profile
 // @route   GET /api/profile
 // @access  Private
 exports.getProfile = async (req, res) => {
   try {
-    const profile = await Profile.findOne({ userId: req.user._id });
+    const profile = await profileRepo.findByUserId(req.user.id);
 
     if (!profile) {
       return res.status(404).json({
@@ -20,10 +21,10 @@ exports.getProfile = async (req, res) => {
     });
   } catch (error) {
     console.error('Get profile error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Error fetching profile',
-      error: error.message
+      message: 'Error fetching profile'
     });
   }
 };
@@ -43,56 +44,36 @@ exports.createOrUpdateProfile = async (req, res) => {
       });
     }
 
-    // Check if profile exists
-    let profile = await Profile.findOne({ userId: req.user._id });
+    // One statement creates or updates the profile (one profile per user)
+    const { profile, created } = await profileRepo.upsert(req.user.id, {
+      college,
+      course,
+      semester,
+      hobbies,
+      language,
+      gender,
+      personality
+    });
 
-    if (profile) {
-      // Update existing profile
-      profile = await Profile.findOneAndUpdate(
-        { userId: req.user._id },
-        {
-          college,
-          course,
-          semester,
-          hobbies,
-          language,
-          gender,
-          personality,
-          updatedAt: Date.now()
-        },
-        { new: true, runValidators: true }
-      );
-
-      return res.json({
-        success: true,
-        message: 'Profile updated successfully',
-        profile
-      });
-    } else {
-      // Create new profile
-      profile = await Profile.create({
-        userId: req.user._id,
-        college,
-        course,
-        semester,
-        hobbies,
-        language,
-        gender,
-        personality
-      });
-
+    if (created) {
       return res.status(201).json({
         success: true,
         message: 'Profile created successfully',
         profile
       });
     }
+
+    return res.json({
+      success: true,
+      message: 'Profile updated successfully',
+      profile
+    });
   } catch (error) {
     console.error('Create/Update profile error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Error saving profile',
-      error: error.message
+      message: 'Error saving profile'
     });
   }
 };
@@ -102,9 +83,9 @@ exports.createOrUpdateProfile = async (req, res) => {
 // @access  Private
 exports.deleteProfile = async (req, res) => {
   try {
-    const profile = await Profile.findOneAndDelete({ userId: req.user._id });
+    const deleted = await profileRepo.deleteByUserId(req.user.id);
 
-    if (!profile) {
+    if (!deleted) {
       return res.status(404).json({
         success: false,
         message: 'Profile not found'
@@ -117,10 +98,10 @@ exports.deleteProfile = async (req, res) => {
     });
   } catch (error) {
     console.error('Delete profile error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Error deleting profile',
-      error: error.message
+      message: 'Error deleting profile'
     });
   }
 };

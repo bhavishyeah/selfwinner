@@ -2,16 +2,13 @@ const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/authMiddleware');
 const {
-  register,
   login,
   getMe,
   logout
 } = require('../controllers/authController');
 
-// @route   POST /api/auth/register
-// @desc    Register new user
-// @access  Public
-router.post('/register', register);
+// Signup goes through POST /api/otp/send and /api/otp/verify (email verification).
+// The direct POST /api/auth/register route was removed in task 5.10.
 
 // @route   POST /api/auth/login
 // @desc    Login user

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getNote, getBundles } from '../services/notesService';
+import { getNote, getBundles, getNotePDFUrl } from '../services/notesService';
 import { checkAccess } from '../services/paymentService';
 import authService from '../services/authService';
 
@@ -17,6 +17,8 @@ const SecurePDFViewer: React.FC = () => {
   const [scale, setScale] = useState(1.2);
   const [rotation, setRotation] = useState(0);
   const [rendering, setRendering] = useState(false);
+  const [error, setError] = useState('');
+  const retriesRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const pdfDocRef = useRef<any>(null);
@@ -28,75 +30,9 @@ const SecurePDFViewer: React.FC = () => {
   useEffect(() => {
     loadNote();
     setupMaximumSecurity();
-    loadPDFJS();
 
     return cleanupSecurity;
   }, [id]);
-
-  const loadPDFJS = () => {
-    const script = document.createElement('script');
-    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
-    script.async = true;
-    document.head.appendChild(script);
-  };
-
-  const downloadFakePDF = () => {
-    const fakeContent = `%PDF-1.4
-1 0 obj
-<< /Type /Catalog /Pages 2 0 R >>
-endobj
-2 0 obj
-<< /Type /Pages /Kids [3 0 R] /Count 1 >>
-endobj
-3 0 obj
-<< /Type /Page /Parent 2 0 R /Resources 4 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>
-endobj
-4 0 obj
-<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> >> >>
-endobj
-5 0 obj
-<< /Length 200 >>
-stream
-BT
-/F1 48 Tf
-100 600 Td
-(CAUGHT IN 4K!) Tj
-0 -100 Td
-/F1 24 Tf
-(Unauthorized Download Attempt) Tj
-0 -50 Td
-/F1 16 Tf
-(User: ${user?.email}) Tj
-0 -30 Td
-(Time: ${new Date().toLocaleString()}) Tj
-0 -30 Td
-(IP Logged & Reported) Tj
-ET
-endstream
-endobj
-xref
-0 6
-0000000000 65535 f
-0000000009 00000 n
-0000000058 00000 n
-0000000115 00000 n
-0000000214 00000 n
-0000000317 00000 n
-trailer
-<< /Size 6 /Root 1 0 R >>
-startxref
-567
-%%EOF`;
-
-    const blob = new Blob([fakeContent], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'CAUGHT_IN_4K.pdf';
-    a.click();
-    URL.revokeObjectURL(url);
-    alert('⚠️ SECURITY ALERT!\n\nUnauthorized download attempt detected!\nThis incident has been logged.\n\nUser: ' + user?.email + '\nTime: ' + new Date().toLocaleString());
-  };
 
   const setupMaximumSecurity = () => {
     const blockAll = (e: any) => {
@@ -112,9 +48,6 @@ startxref
         e.stopPropagation();
         e.stopImmediatePropagation();
         
-        if (isSave || isPrint) {
-          downloadFakePDF();
-        }
         
         return false;
       }
@@ -172,16 +105,13 @@ startxref
 
       if (noteData.price === 0) {
         setHasAccess(true);
-        setPdfUrl(`${import.meta.env.VITE_API_URL}/api/viewer/note/${id}?token=${token}`);
+        setHasAccess(true);
       } else {
 let access = await checkAccess('note', id);
         if (!access && bundle?._id) {
           const bundleAccess = await checkAccess('bundle', bundle._id);
           access = bundleAccess;
         }        setHasAccess(access);
-        if (access) {
-          setPdfUrl(`${import.meta.env.VITE_API_URL}/api/viewer/note/${id}?token=${token}`);
-        }
       }
     } catch (error) {
       console.error('Load note error:', error);
@@ -191,25 +121,46 @@ let access = await checkAccess('note', id);
   };
 
   useEffect(() => {
-    if (pdfUrl && hasAccess) {
+    if (hasAccess && id) {
+      retriesRef.current = 0;
       loadPDF();
     }
-  }, [pdfUrl, hasAccess]);
+  }, [hasAccess, id]);
+
+  // pdf.js comes from the static tag in index.html; wait for it (bounded), never inject another.
+  const waitForPdfJs = async () => {
+    for (let i = 0; i < 50; i++) {
+      if ((window as any).pdfjsLib) return (window as any).pdfjsLib;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('PDF library failed to load');
+  };
 
   const loadPDF = async () => {
-    const pdfjsLib = (window as any).pdfjsLib;
-    if (!pdfjsLib) {
-      setTimeout(loadPDF, 100);
-      return;
+    setError('');
+    try {
+      const pdfjsLib = await waitForPdfJs();
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      // A fresh 60 s viewer token for every attempt.
+      const url = await getNotePDFUrl(id as string);
+      setPdfUrl(url);
+      const pdf = await pdfjsLib.getDocument(url).promise;
+      pdfDocRef.current = pdf;
+      setTotalPages(pdf.numPages);
+      renderPage(1);
+    } catch (err: any) {
+      const status = err?.response?.status ?? err?.status;
+      if (status === 401 || err?.name === 'UnexpectedResponseException' && err?.status === 401) {
+        setError('Your session expired. Please sign in again.');
+        return;
+      }
+      if (retriesRef.current < 3) {
+        retriesRef.current += 1;
+        setTimeout(loadPDF, 1000 * retriesRef.current);
+        return;
+      }
+      setError('Could not load this PDF. Please try again later.');
     }
-
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-
-    const loadingTask = pdfjsLib.getDocument(pdfUrl);
-    const pdf = await loadingTask.promise;
-    pdfDocRef.current = pdf;
-    setTotalPages(pdf.numPages);
-    renderPage(1);
   };
 
   const renderPage = async (pageNum: number) => {
@@ -319,6 +270,19 @@ let access = await checkAccess('note', id);
     );
   }
 
+  if (error) {
+    return (
+      <div className="min-h-screen bg-[#323639] flex items-center justify-center">
+        <div className="text-center text-white">
+          <h1 className="text-2xl font-bold mb-4">{error}</h1>
+          <button onClick={() => navigate('/notes')} className="bg-[#5f6368] hover:bg-[#6e7175] text-white px-6 py-3 rounded">
+            Back to Notes
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#323639] flex flex-col" style={{ userSelect: 'none' }}>
       {/* Chrome-Style Toolbar */}
@@ -327,7 +291,7 @@ let access = await checkAccess('note', id);
           {/* Left Section */}
           <div className="flex items-center space-x-2">
             <button 
-              onClick={() => window.close() || navigate('/notes')}
+              onClick={() => { window.close(); navigate('/notes'); }}
               className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
               title="Close"
             >
@@ -445,7 +409,7 @@ let access = await checkAccess('note', id);
           className="shadow-2xl bg-white max-w-full h-auto"
           style={{ 
             userSelect: 'none',
-            imageRendering: 'high-quality'
+            imageRendering: 'high-quality' as any
           }}
           onContextMenu={(e) => e.preventDefault()}
         />

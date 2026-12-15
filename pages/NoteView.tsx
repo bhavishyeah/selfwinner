@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { API_ORIGIN } from '../services/api';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getNote, getBundles } from '../services/notesService';
-import { createOrder, verifyPayment, checkAccess } from '../services/paymentService';
+import { createOrder, verifyPayment, checkAccess, validateCoupon } from '../services/paymentService';
 import authService from '../services/authService';
 
 declare global {
@@ -18,6 +19,10 @@ const NoteView: React.FC = () => {
   const [hasAccess, setHasAccess] = useState(false);
   const [relatedBundle, setRelatedBundle] = useState<any>(undefined);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountPercent: number } | null>(null);
+  const [couponMessage, setCouponMessage] = useState('');
+  const [couponLoading, setCouponLoading] = useState(false);
   const [pdfUrl, setPdfUrl] = useState('');
 
   const user = authService.getStoredUser();
@@ -56,7 +61,7 @@ useEffect(() => {
       if (noteData?.price === 0) {
         setHasAccess(true);
         // Set PDF URL for free notes
-        setPdfUrl(`${import.meta.env.VITE_API_URL}/api/viewer/note/${id}?token=${token}`);
+        setPdfUrl(`${API_ORIGIN}/api/viewer/note/${id}?token=${token}`);
       } else if (isAuthenticated) {
 let access = await checkAccess('note', id);
 
@@ -66,13 +71,35 @@ let access = await checkAccess('note', id);
           access = bundleAccess;
         }        setHasAccess(access);
         if (access) {
-          setPdfUrl(`${import.meta.env.VITE_API_URL}/api/viewer/note/${id}?token=${token}`);
+          setPdfUrl(`${API_ORIGIN}/api/viewer/note/${id}?token=${token}`);
         }
       }
     } catch (error) {
       console.error('Load note error:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleApplyCoupon = async () => {
+    if (!couponCode.trim()) {
+      setCouponMessage('Please enter a coupon code.');
+      return;
+    }
+    if (!isAuthenticated) {
+      navigate('/auth');
+      return;
+    }
+    setCouponLoading(true);
+    try {
+      const coupon = await validateCoupon(couponCode);
+      setAppliedCoupon({ code: coupon.code, discountPercent: coupon.discountPercent });
+      setCouponMessage(`Coupon applied: ${coupon.discountPercent}% off.`);
+    } catch (error: any) {
+      setAppliedCoupon(null);
+      setCouponMessage(error.response?.data?.message || 'Invalid coupon code');
+    } finally {
+      setCouponLoading(false);
     }
   };
 
@@ -88,7 +115,7 @@ let access = await checkAccess('note', id);
 
     try {
       // Create Razorpay order
-      const orderData = await createOrder('note', note._id);
+      const orderData = await createOrder('note', note._id, appliedCoupon?.code);
       
       // console.log('Order created:', orderData);
 
@@ -121,7 +148,7 @@ let access = await checkAccess('note', id);
 
             alert('✅ Payment successful! You now have access to this note.');
             setHasAccess(true);
-            setPdfUrl(`${import.meta.env.VITE_API_URL}/api/viewer/note/${id}?token=${token}`);
+            setPdfUrl(`${API_ORIGIN}/api/viewer/note/${id}?token=${token}`);
             loadNote();
           } catch (error) {
             console.error('Verification error:', error);
@@ -225,7 +252,33 @@ let access = await checkAccess('note', id);
                 <i className="fas fa-lock text-2xl" />
               </div>
             <div className="text-xs uppercase tracking-wide text-blue-100/80">One-time purchase</div>
-              <div style={headingFont} className="my-4 text-4xl font-extrabold text-white">₹{note.price}</div>
+              <div style={headingFont} className="my-4 text-4xl font-extrabold text-white">
+                ₹{appliedCoupon ? Math.round(note.price * (1 - appliedCoupon.discountPercent / 100) * 100) / 100 : note.price}
+              </div>
+              {appliedCoupon && <div className="mb-2 text-sm text-blue-100/80 line-through">₹{note.price}</div>}
+
+              <div className="mb-4 text-left">
+                <label className="mb-2 block text-[11px] font-bold uppercase tracking-wider text-blue-100">Enter coupon code</label>
+                <div className="flex gap-2">
+                  <input
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                    placeholder="16-char coupon"
+                    className="min-w-0 flex-1 rounded-lg border border-blue-200/30 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-blue-100/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyCoupon}
+                    disabled={couponLoading}
+                    className="rounded-lg bg-white/15 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    {couponLoading ? '...' : 'Apply'}
+                  </button>
+                </div>
+                {couponMessage && (
+                  <p className={`mt-2 text-xs font-semibold ${appliedCoupon ? 'text-green-300' : 'text-red-300'}`}>{couponMessage}</p>
+                )}
+              </div>
 
           <button
                 onClick={handleBuy}

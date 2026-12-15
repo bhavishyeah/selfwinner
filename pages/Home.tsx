@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Note, Bundle, FilterState, User } from '../types';
-import { getNotes, getBundles } from '../services/notesService';
+import { getNotes, getBundles, NoteFilters } from '../services/notesService';
 import { useNavigate } from 'react-router-dom';
 import NoteCard from '../components/NoteCard';
 
@@ -89,7 +89,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
         setLoading(true);
         try {
             const limit = 8;
-            const newNotes = await getNotes(currentFilter, pageNum, limit);
+            const newNotes = await getNotes(currentFilter as NoteFilters, pageNum, limit) as unknown as Note[];
             setNotes(prev => reset ? newNotes : [...prev, ...newNotes]);
             setHasMore(newNotes.length === limit);
         } catch (e) {
@@ -291,7 +291,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                                 { icon: 'edit_note', title: 'Handwritten Notes', desc: 'Curated notes from university toppers, digitized and enhanced for perfect clarity on any device.' },
                                 { icon: 'quiz', title: 'Exam-Ready PYQs', desc: 'Comprehensive previous year questions organized by unit and difficulty to test your skills.' },
                                 { icon: 'inventory_2', title: 'Smart Bundles', desc: "Don't know where to start? Grab an all-in-one pack designed to cover entire syllabus units in one go." },
-                                { icon: 'encrypted', title: 'Secure Viewing', desc: 'Proprietary DRM protected viewing ensures exclusive content access and quality integrity for creators.' }
+                                { icon: 'encrypted', title: 'Secure Viewing', desc: 'Proprietary DRM protected viewing ensures exclusive content access and quality integrity for authors.' }
                             ].map((item, idx) => (
                                 <div key={idx} className={`reveal reveal-pop group relative p-8 rounded-3xl bg-white border border-slate-100 shadow-soft hover:shadow-xl hover:-translate-y-2 transition-all duration-300 overflow-hidden ${idx % 2 === 0 ? 'delay-100' : 'delay-200'}`}>
                                     <div className="absolute -right-10 -top-10 w-32 h-32 bg-primary/10 rounded-full blur-2xl group-hover:bg-primary/20 transition-colors"></div>
@@ -336,7 +336,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                                         <div className="flex items-center justify-between mt-auto">
                                             <span className="text-2xl font-bold text-secondary">₹{bundle.price}</span>
                                             <button
-                                                onClick={() => navigate(`/bundle/${bundle._id}`)}
+                                                onClick={() => navigate(`/bundles/${bundle._id}`)}
                                                 className="px-4 py-2 bg-primary text-white rounded-lg text-sm font-bold hover:bg-primary-hover transition-colors shadow-md"
                                             >
                                                 View Pack
@@ -433,7 +433,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                         <div className="reveal text-center mb-16">
                             <h3 className="text-3xl md:text-5xl font-heading text-secondary mb-4">The Student <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-primary">Ecosystem</span></h3>
                             <p className="text-slate-500 max-w-xl mx-auto">
-                                See how knowledge flows from creators to learners in a seamless cycle of growth and reward.
+                                See how knowledge flows from authors to learners in a seamless cycle of growth and reward.
                             </p>
                         </div>
 
@@ -445,14 +445,14 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                                 </div>
                             </div>
 
-                            {/* Left Side: Creator */}
+                            {/* Left Side: Author */}
                             <div className="reveal group relative flex flex-col gap-4">
                                 <div className="relative overflow-hidden rounded-2xl aspect-[4/3] shadow-lg bg-gradient-to-br from-blue-100 to-blue-200">
                                     {/* Responsive Floating Image */}
                                     <div className="absolute top-[-30%] left-[-20%] w-[150%] h-[150%] opacity-80" style={{ animation: 'float 7s ease-in-out 4s infinite' }}>
                                         <img
                                             src="/images/creatorlandpg.png"
-                                            alt="Creator"
+                                            alt="Author"
                                             className="w-full h-full object-contain"
                                         />
                                     </div>
@@ -460,7 +460,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                                     </div>
                                     <div className="absolute bottom-6 left-6 z-20">
                                         <span className="bg-primary text-white text-xs font-bold px-2 py-1 rounded mb-2 inline-block">Upload & Earn</span>
-                                        <h4 className="text-white text-2xl font-bold">Note Creator</h4>
+                                        <h4 className="text-white text-2xl font-bold">Note Author</h4>
                                     </div>
                                 </div>
                                 <p className="text-slate-600 text-sm md:text-base pl-2 border-l-4 border-primary/30">

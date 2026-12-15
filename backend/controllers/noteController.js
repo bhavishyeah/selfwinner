@@ -1,73 +1,28 @@
-const Note = require('../models/noteModel');
-const Purchase = require('../models/purchaseModel');
-const path = require('path');
-const fs = require('fs');
+const noteRepo = require('../repositories/noteRepo');
+const { withTransaction } = require('../config/db');
+const { logAdminAction } = require('../utils/auditLog');
+const entitlement = require('../utils/entitlement');
+const { cleanFilters } = require('../utils/cleanFilters');
+const { respondDbError } = require('../utils/dbErrors');
+const crypto = require('crypto');
+const storage = require('../services/storage');
+
+const NOTE_STATUSES = ['draft', 'pending', 'approved', 'rejected', 'inactive', 'active'];
 
 // @desc    Get all notes with filters
 // @route   GET /api/notes
 // @access  Public
 exports.getAllNotes = async (req, res) => {
   try {
-    const { college, course, semester, subject, search, sort, free } = req.query;
+    const filters = cleanFilters(req.query, { sorts: ['price-low', 'price-high'] });
+    const notes = await noteRepo.list(filters);
 
-    // Build query
-    let query = { status: 'active' };
-
-    if (college) query.college = college;
-    if (course) query.course = course;
-    if (semester) query.semester = semester;
-    if (subject) query.subject = subject;
-    
-    // Filter for free or paid notes
-    if (free === 'true') {
-      query.price = 0;
-    } else if (free === 'false') {
-      query.price = { $gt: 0 };
-    }
-
-    // Search in title and description
-    if (search) {
-      query.$or = [
-        { title: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    // Sorting
-    let sortOption = {};
-    if (sort === 'price-low') {
-      sortOption.price = 1;
-    } else if (sort === 'price-high') {
-      sortOption.price = -1;
-    } else if (sort === 'newest') {
-      sortOption.createdAt = -1;
-    } else {
-      sortOption.createdAt = -1; // Default: newest first
-    }
-
-    const notes = await Note.find(query)
-      .sort(sortOption)
-      .populate('uploadedBy', 'email role');
-
-    // If user is logged in, check access for each note
+    // If user is logged in, mark access for every note (one query for the whole page).
     let notesWithAccess = notes;
     if (req.user) {
-      notesWithAccess = await Promise.all(notes.map(async (note) => {
-        const noteObj = note.toObject();
-        
-        // Free notes are always accessible
-        if (noteObj.price === 0) {
-          noteObj.hasAccess = true;
-        } else {
-          // Check if purchased
-          const hasAccess = await Purchase.hasAccess(req.user.id, note._id, 'note');
-          noteObj.hasAccess = hasAccess;
-        }
-        
-        return noteObj;
-      }));
+      const accessible = await entitlement.accessibleNoteIds(req.user, notes);
+      notesWithAccess = notes.map((note) => ({ ...note, hasAccess: accessible.has(note.id) }));
     }
-
     res.status(200).json({
       success: true,
       count: notes.length,
@@ -75,10 +30,10 @@ exports.getAllNotes = async (req, res) => {
     });
   } catch (error) {
     console.error('Get notes error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -88,7 +43,7 @@ exports.getAllNotes = async (req, res) => {
 // @access  Public
 exports.getNote = async (req, res) => {
   try {
-    const note = await Note.findById(req.params.id).populate('uploadedBy', 'email role');
+    const note = await noteRepo.findById(req.params.id);
 
     if (!note) {
       return res.status(404).json({
@@ -97,32 +52,32 @@ exports.getNote = async (req, res) => {
       });
     }
 
-    // Increment views
-    note.views += 1;
-    await note.save();
+    // Inactive notes look missing to everyone except admins.
+    if (!entitlement.isVisibleTo(req.user, note)) {
+      return res.status(404).json({
+        success: false,
+        message: 'Note not found'
+      });
+    }
 
-    const noteObj = note.toObject();
+    // Increment views (one atomic UPDATE)
+    const views = await noteRepo.incrementViews(note.id);
+    const noteObj = { ...note, views: views === null ? note.views : views };
 
     // Check access if user is logged in
     if (req.user) {
-      if (noteObj.price === 0) {
-        noteObj.hasAccess = true;
-      } else {
-        const hasAccess = await Purchase.hasAccess(req.user.id, note._id, 'note');
-        noteObj.hasAccess = hasAccess;
-      }
+      noteObj.hasAccess = await entitlement.hasAccess(req.user, note);
     }
-
     res.status(200).json({
       success: true,
       note: noteObj
     });
   } catch (error) {
     console.error('Get note error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -132,7 +87,7 @@ exports.getNote = async (req, res) => {
 // @access  Private (Admin only)
 exports.uploadNote = async (req, res) => {
   try {
-    const { title, description, college, course, semester, subject, price } = req.body;
+    const { title, description, college, course, semester, subject, price, status } = req.body;
 
     // Validation
     if (!title || !description || !college || !course || !semester || !subject) {
@@ -140,6 +95,18 @@ exports.uploadNote = async (req, res) => {
         success: false,
         message: 'Please provide all required fields'
       });
+    }
+
+    // price: finite and not negative (empty means free); status: one of the allowed values
+    const priceValue = price === undefined || price === null || price === '' ? 0 : Number(price);
+    if (typeof price === 'object' && price !== null) {
+      return res.status(400).json({ success: false, message: 'Price must be a number of 0 or more' });
+    }
+    if (!Number.isFinite(priceValue) || priceValue < 0) {
+      return res.status(400).json({ success: false, message: 'Price must be a number of 0 or more' });
+    }
+    if (status !== undefined && !NOTE_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid status' });
     }
 
     // Check if file was uploaded
@@ -150,19 +117,50 @@ exports.uploadNote = async (req, res) => {
       });
     }
 
-    // Create note
-    const note = await Note.create({
-      title,
-      description,
-      college,
-      course,
-      semester,
-      subject,
-      price: price || 0,
-      pdfPath: req.file.filename,
-      uploadedBy: req.user.id
-    });
+    // The id comes first so the private Storage key can contain it (notes/<id>/<uuid>.pdf).
+    // No row is written when the upload fails; the object is removed when the insert fails.
+    const noteId = crypto.randomUUID();
+    const pdfKey = storage.noteObjectKey(noteId);
+    try {
+      await storage.uploadObject(pdfKey, req.file.buffer);
+    } catch (uploadError) {
+      console.error('Upload note storage error:', uploadError.message);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to store the PDF file'
+      });
+    }
 
+    let note;
+    try {
+      note = await withTransaction(async (tx) => {
+        const created = await noteRepo.create(
+          {
+            id: noteId,
+            title,
+            description,
+            college,
+            course,
+            semester,
+            subject,
+            price: priceValue,
+            status: status || 'active',
+            pdfPath: pdfKey,
+            uploadedBy: req.user.id
+          },
+          tx
+        );
+        await logAdminAction(req, 'NOTE_CREATED', { type: 'note', id: created.id }, { title, price: priceValue, status: created.status }, tx);
+        return created;
+      });
+    } catch (dbError) {
+      try {
+        await storage.deleteObject(pdfKey);
+      } catch (cleanupError) {
+        console.error('Upload note cleanup failed, orphan object:', pdfKey, cleanupError.message);
+      }
+      throw dbError;
+    }
     res.status(201).json({
       success: true,
       message: 'Note uploaded successfully',
@@ -170,19 +168,11 @@ exports.uploadNote = async (req, res) => {
     });
   } catch (error) {
     console.error('Upload note error:', error);
-    
-    // Delete uploaded file if note creation fails
-    if (req.file) {
-      const filePath = path.join(__dirname, '../uploads/notes', req.file.filename);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-    }
-    
+
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -194,26 +184,30 @@ exports.updateNote = async (req, res) => {
   try {
     const { title, description, college, course, semester, subject, price, status } = req.body;
 
-    let note = await Note.findById(req.params.id);
+    // Only the fields that were sent (and are truthy, as before) change
+    const fields = {};
+    if (title) fields.title = title;
+    if (description) fields.description = description;
+    if (college) fields.college = college;
+    if (course) fields.course = course;
+    if (semester) fields.semester = semester;
+    if (subject) fields.subject = subject;
+    if (price !== undefined) fields.price = price;
+    if (status) fields.status = status;
 
+    // The change and its audit entry commit together.
+    const note = await withTransaction(async (tx) => {
+      const found = await noteRepo.update(req.params.id, fields, tx);
+      if (!found) return null;
+      await logAdminAction(req, 'NOTE_UPDATED', { type: 'note', id: req.params.id }, { changed: Object.keys(fields) }, tx);
+      return noteRepo.findById(req.params.id, tx);
+    });
     if (!note) {
       return res.status(404).json({
         success: false,
         message: 'Note not found'
       });
     }
-
-    // Update fields
-    if (title) note.title = title;
-    if (description) note.description = description;
-    if (college) note.college = college;
-    if (course) note.course = course;
-    if (semester) note.semester = semester;
-    if (subject) note.subject = subject;
-    if (price !== undefined) note.price = price;
-    if (status) note.status = status;
-
-    await note.save();
 
     res.status(200).json({
       success: true,
@@ -222,10 +216,10 @@ exports.updateNote = async (req, res) => {
     });
   } catch (error) {
     console.error('Update note error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -235,33 +229,45 @@ exports.updateNote = async (req, res) => {
 // @access  Private (Admin only)
 exports.deleteNote = async (req, res) => {
   try {
-    const note = await Note.findById(req.params.id);
-
-    if (!note) {
+    // One transaction: stale pending orders are marked failed, then the note is deleted.
+    const result = await withTransaction(async (tx) => {
+      const deleted = await noteRepo.deleteWithCleanup(req.params.id, tx);
+      if (deleted.status === 'deleted') {
+        await logAdminAction(req, 'NOTE_DELETED', { type: 'note', id: req.params.id }, {}, tx);
+      }
+      return deleted;
+    });
+    if (result.status === 'not_found') {
       return res.status(404).json({
         success: false,
         message: 'Note not found'
       });
     }
-
-    // Delete PDF file
-    const filePath = path.join(__dirname, '../uploads/notes', note.pdfPath);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
+    if (result.status === 'in_bundles') {
+      return res.status(409).json({
+        success: false,
+        message: 'Note is part of bundles. Remove it from them first.',
+        bundles: result.bundles
+      });
     }
 
-    await note.deleteOne();
-
+    // Remove the Storage object only after the database delete has committed.
+    const pdfPath = result.pdfPath;
+    try {
+      await storage.deleteObject(pdfPath);
+    } catch (storageError) {
+      console.error('Delete note: storage object not removed (orphan):', pdfPath, storageError.message);
+    }
     res.status(200).json({
       success: true,
       message: 'Note deleted successfully'
     });
   } catch (error) {
     console.error('Delete note error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -271,9 +277,16 @@ exports.deleteNote = async (req, res) => {
 // @access  Private
 exports.checkAccess = async (req, res) => {
   try {
-    const note = await Note.findById(req.params.id);
+    const note = await noteRepo.findById(req.params.id);
 
     if (!note) {
+      return res.status(404).json({
+        success: false,
+        message: 'Note not found'
+      });
+    }
+
+    if (!entitlement.isVisibleTo(req.user, note)) {
       return res.status(404).json({
         success: false,
         message: 'Note not found'
@@ -289,8 +302,8 @@ exports.checkAccess = async (req, res) => {
       });
     }
 
-    // Check if purchased
-    const hasAccess = await Purchase.hasAccess(req.user.id, note._id, 'note');
+    // Direct purchase or a purchased bundle that contains the note
+    const hasAccess = await entitlement.hasAccess(req.user, note);
 
     res.status(200).json({
       success: true,
@@ -299,10 +312,10 @@ exports.checkAccess = async (req, res) => {
     });
   } catch (error) {
     console.error('Check access error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };

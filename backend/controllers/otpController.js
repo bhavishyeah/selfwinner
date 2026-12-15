@@ -1,45 +1,16 @@
-const OTP = require('../models/otpModel');
-const User = require('../models/userModel');
-const bcrypt = require('bcryptjs');
-const nodemailer = require('nodemailer'); // Import here to be safe
+const otpRepo = require('../repositories/otpRepo');
+const userRepo = require('../repositories/userRepo');
+const { hashPassword, passwordPolicyError } = require('../utils/password');
+const { withTransaction } = require('../config/db');
+const crypto = require('crypto');
+const { generateAuthToken } = require('../utils/token');
+const { respondDbError } = require('../utils/dbErrors');
+const { sendMail } = require('../services/emailService');
 
 // Generate 6-digit OTP
-const generateOTP = () => {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-};
+const generateOTP = () => crypto.randomInt(100000, 1000000).toString();
 
-// Send email using nodemailer (FIXED TYPO & PORTS)
-const sendEmailViaAPI = async (to, subject, html) => {
-  try {
-    // ✅ FIX 1: createTransport (not createTransporter)
-    const transporter = nodemailer.createTransport({
-      host: process.env.EMAIL_HOST || 'smtp.hostinger.com',
-      // ✅ FIX 2: Force Port 465 for Hostinger on Cloud Servers
-      port: 465,
-      secure: true, // Must be true for 465
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASSWORD // Make sure .env uses EMAIL_PASSWORD (not EMAIL_PASS)
-      },
-      tls: {
-        rejectUnauthorized: false
-      }
-    });
-
-    await transporter.sendMail({
-      from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
-      to: to,
-      replyTo: process.env.EMAIL_REPLY_TO || process.env.EMAIL_USER,
-      subject: subject,
-      html: html
-    });
-
-    return true;
-  } catch (error) {
-    console.error('Email API Error:', error.message);
-    throw error;
-  }
-};
+const sendEmailViaAPI = sendMail;
 
 // Get custom email template with OTP
 const getOTPEmailTemplate = (otp, email) => {
@@ -145,164 +116,174 @@ const getOTPEmailTemplate = (otp, email) => {
 </html>`;
 };
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isEmail = (value) => typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value.trim());
+const tooSoon = (res, seconds) => {
+  res.set('Retry-After', String(seconds));
+  return res.status(429).json({
+    success: false,
+    message: `Please wait ${seconds} seconds before requesting another code.`,
+    retryAfter: seconds
+  });
+};
+// Neutral answer for /send: the same text whether or not the email already has an account.
+const SENT_MESSAGE = 'If this email can be used to sign up, a verification code has been sent. Check your inbox.';
+
+// Removes expired rows. server.js runs it on a timer; sendOTP also runs it on every send.
+const cleanupExpiredOtps = () => otpRepo.deleteExpired();
+
 // SEND OTP
+// The code is never logged, and never returned in any response.
 exports.sendOTP = async (req, res) => {
   try {
-    const { email, password, name } = req.body;
-
-    console.log('\n📧 OTP Request for:', email);
+    const { email, password, name } = req.body || {};
 
     if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Email and password are required'
-      });
+      return res.status(400).json({ success: false, message: 'Email and password are required' });
+    }
+    if (!isEmail(email)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+    }
+    const policyError = passwordPolicyError(password);
+    if (policyError) {
+      return res.status(400).json({ success: false, message: policyError });
+    }
+    if (name !== undefined && (typeof name !== 'string' || name.length > 100)) {
+      return res.status(400).json({ success: false, message: 'Invalid name' });
     }
 
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
+    await cleanupExpiredOtps();
+
+    const existingUser = await userRepo.findByEmail(email);
     if (existingUser) {
-      return res.status(400).json({
-        success: false,
-        message: 'User already exists. Please login.'
-      });
+      // Same status and message as a real send, so the endpoint does not reveal which emails have accounts.
+      return res.status(200).json({ success: true, message: SENT_MESSAGE });
     }
 
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    // The password is hashed once here; verifyOTP copies the hash into users unchanged.
+    const hashedPassword = await hashPassword(password);
     const otp = generateOTP();
-    
-    console.log('🔢 Generated OTP:', otp);
-
-    await OTP.deleteMany({ email: email.toLowerCase() });
-    await OTP.create({
-      email: email.toLowerCase(),
-      otp,
-      password: hashedPassword,
-      name: name || email.split('@')[0]
+    const saved = await otpRepo.upsertSignup({
+      email,
+      code: otp,
+      passwordHash: hashedPassword,
+      name: (name && name.trim()) || email.trim().split('@')[0]
     });
-
-    console.log('✅ OTP saved to database');
-
-    // Get custom email template
-    const emailHTML = getOTPEmailTemplate(otp, email);
+    if (!saved) {
+      return tooSoon(res, (await otpRepo.cooldownRemaining(email)) || otpRepo.RESEND_COOLDOWN_SECONDS);
+    }
 
     try {
-      // Use the internal function
-      await sendEmailViaAPI(email, '🔐 Verify Your SelfWinner Account', emailHTML);
-      console.log('✅ OTP email sent successfully!\n');
-      
-      res.status(200).json({
-        success: true,
-        message: `OTP sent to ${email}! Check your inbox.`
-      });
+      await sendEmailViaAPI(email, '?? Verify Your SelfWinner Account', getOTPEmailTemplate(otp, email));
+      res.status(200).json({ success: true, message: SENT_MESSAGE });
     } catch (emailError) {
-      console.error('❌ Email failed:', emailError.message);
-      // Fallback for debugging
-      res.status(500).json({
-        success: false,
-        message: 'Failed to send email. Please try again.',
-        debug: otp
-      });
+      console.error('OTP email failed:', emailError.message);
+      res.status(500).json({ success: false, message: 'Failed to send email. Please try again.' });
     }
-
   } catch (error) {
-    console.error('❌ Error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed: ' + error.message
-    });
+    console.error('sendOTP error:', error.message);
+    if (respondDbError(res, error)) return;
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
 // VERIFY OTP
 exports.verifyOTP = async (req, res) => {
   try {
-    const { email, otp } = req.body;
-    console.log('\n🔍 Verifying OTP for:', email);
+    const { email, otp } = req.body || {};
 
-    if (!email || !otp) {
+    if (!email || !otp || typeof email !== 'string' || typeof otp !== 'string') {
       return res.status(400).json({ success: false, message: 'Email and OTP required' });
     }
 
-    const otpRecord = await OTP.findOne({ 
-      email: email.toLowerCase(),
-      otp: otp.trim()
-    });
-
-    if (!otpRecord) {
-      console.log('❌ Invalid OTP\n');
+    const result = await otpRepo.consumeAttempt(email, otp.trim());
+    if (result.status === 'locked') {
+      return res.status(429).json({ success: false, message: 'Too many attempts. Request a new code later.' });
+    }
+    if (result.status !== 'ok') {
       return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
     }
+    const otpRecord = result.record;
 
-    console.log('✅ OTP verified');
+    let user;
+    try {
+      // The user and the removal of the OTP row commit together.
+      user = await withTransaction(async (client) => {
+        const created = await userRepo.create(
+          {
+            email,
+            passwordHash: otpRecord.passwordHash,
+            name: otpRecord.name,
+            role: 'student',
+            isActive: true
+          },
+          client
+        );
+        await otpRepo.delete(otpRecord.id, client);
+        return created;
+      });
+    } catch (createError) {
+      // 23505: the email registered in the meantime (for example through Google). Same answer as a bad code.
+      if (createError && createError.code === '23505') {
+        return res.status(400).json({ success: false, message: 'Invalid or expired OTP' });
+      }
+      throw createError;
+    }
 
-    const user = await User.create({
-      email: email.toLowerCase(),
-      password: otpRecord.password,
-      name: otpRecord.name,
-      role: 'student',
-      isActive: true
-    });
-
-    console.log('✅ User created:', user.email);
-    await OTP.deleteOne({ _id: otpRecord._id });
-
-    const token = user.generateAuthToken();
-    console.log('✅ Success!\n');
+    const token = generateAuthToken(user, 0);
 
     res.status(201).json({
       success: true,
-      message: 'Account created! 🎉',
+      message: 'Account created! ??',
       token,
       user: {
-        id: user._id,
+        id: user.id,
         email: user.email,
         name: user.name,
         role: user.role
       }
     });
-
   } catch (error) {
-    console.error('❌ Error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    console.error('verifyOTP error:', error.message);
+    if (respondDbError(res, error)) return;
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
 // RESEND OTP
+// A new code for the pending signup, at most once per 60 seconds, with the original expiry.
 exports.resendOTP = async (req, res) => {
   try {
-    const { email } = req.body;
-    if (!email) return res.status(400).json({ success: false, message: 'Email required' });
+    const { email } = req.body || {};
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({ success: false, message: 'Email required' });
+    }
 
-    console.log('\n🔄 Resending OTP to:', email);
-
-    const existingOTP = await OTP.findOne({ email: email.toLowerCase() });
-    if (!existingOTP) {
+    const pending = await otpRepo.findByEmail(email);
+    if (!pending) {
       return res.status(404).json({ success: false, message: 'No pending request' });
     }
 
     const otp = generateOTP();
-    console.log('🔢 New OTP:', otp);
-
-    existingOTP.otp = otp;
-    existingOTP.createdAt = Date.now();
-    await existingOTP.save();
-
-    const emailHTML = getOTPEmailTemplate(otp, email);
-
-    try {
-      await sendEmailViaAPI(email, '🔐 Your New Verification Code', emailHTML);
-      console.log('✅ OTP resent!\n');
-      res.status(200).json({ success: true, message: 'New OTP sent!' });
-    } catch (emailError) {
-      console.error('❌ Email failed:', emailError.message);
-      res.status(500).json({ success: false, message: 'Failed to send', debug: otp });
+    const updated = await otpRepo.replaceCode(email, otp);
+    if (!updated) {
+      return tooSoon(res, (await otpRepo.cooldownRemaining(email)) || otpRepo.RESEND_COOLDOWN_SECONDS);
     }
 
+    try {
+      await sendEmailViaAPI(email, '?? Your New Verification Code', getOTPEmailTemplate(otp, email));
+      res.status(200).json({ success: true, message: 'New OTP sent!' });
+    } catch (emailError) {
+      console.error('OTP email failed:', emailError.message);
+      res.status(500).json({ success: false, message: 'Failed to send' });
+    }
   } catch (error) {
-    console.error('❌ Error:', error);
-    res.status(500).json({ success: false, message: error.message });
+    console.error('resendOTP error:', error.message);
+    if (respondDbError(res, error)) return;
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 };
+
+exports.cleanupExpiredOtps = cleanupExpiredOtps;
 
 module.exports = exports;

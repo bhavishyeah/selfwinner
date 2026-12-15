@@ -25,9 +25,17 @@ const ProfileSetup: React.FC<ProfileSetupProps> = ({ user, setUser }) => {
         e.preventDefault();
         setLoading(true);
         try {
-            await updateUserProfile(user.id, formData);
-            const updatedUser = { ...user, profile: formData };
-            setUser(updatedUser);
+            const payload = {
+                college: formData.college,
+                course: formData.course,
+                semester: formData.semester,
+                hobbies: formData.hobbies.split(',').map(h => h.trim()).filter(Boolean),
+                language: formData.language,
+                gender: formData.gender ? formData.gender.toLowerCase() : undefined,
+                personality: formData.personality || undefined
+            };
+            const saved = await updateUserProfile(payload);
+            setUser({ ...user, profile: (saved || payload) as any });
             navigate('/dashboard');
         } catch (error) {
             alert('Failed to save profile. Please try again.');

@@ -1,0 +1,286 @@
+# Implementation Plan
+
+Legend: tasks marked **[USER ACTION]** can only be done by the project owner (they need account access, secrets or a product decision). The assistant must not attempt them and must pause until the user confirms. Tasks marked **[USER APPROVAL]** are code or script tasks that touch live data, live files or shared history and need an explicit go-ahead before they run.
+
+Order of work follows the design: Group 0 (credential cleanup), Group M (Supabase: schema derived from the Mongoose models, repositories, storage, cutover to an empty project), then A (payments), B (PDF access), C (auth/OTP), D (admin), E (profile/dashboard), G (config), and F (dead-code deletion, including removal of Mongoose and `mongodb`) last. A final task covers Vercel and Railway deployment. Backend paths are relative to `backend/`. There is no data migration: the old MongoDB data was the user's own disposable test data, it will not be recovered, and Supabase starts empty.
+
+- [x] 1. **[USER ACTION]** Leaked Railway credential: effectively done, optional cleanup only (Group 0)
+  - The credential in `backend/makeAdmin.js` line 3 (also in git history as `backend/makeAdmin.mjs`) is the user `mongo` on a **Railway-hosted MongoDB**. That service is offline because the trial expired, so the leaked password is unreachable and the old data on its volume will not be recovered. Treat the credential as burned anyway. Nothing more is required from the user for this task.
+  - **Optional:** delete the Railway MongoDB service and its volume.
+  - **Optional:** delete the unused Atlas users (`selfwinner_app`, `selfwinner_migrate`) or the unused Atlas project. The user's only Atlas project is `selfwin` (cluster `selfwin.8vxbotm.mongodb.net`) and holds no live data. The `selfwinner.b9cdfx5` URI that was in Railway used a placeholder password and was never live.
+  - No `MIGRATION_MONGODB_URI` is created anywhere. Remove `MONGODB_URI` from the root `.env` when convenient (task 5.11). The assistant must not edit real `.env` files.
+  - Rotate any other secret that was ever committed or shared (Razorpay, JWT secret, email password, Google client secret). The audit did not open the `.env` files.
+  - `backend/makeAdmin.js` is tracked in git, so its hardcoded URI still has to be removed in code (task 5.1, Group 0). This does not depend on the user actions above.
+  - Optional: scrub history with `git filter-repo` or BFG. This rewrites shared history, so the assistant will not do it without explicit approval. Because the leaked service is offline, the risk of leaving history as is is low.
+  - _Requirements: 1.41, 2.41_
+
+- [x] 2. **[USER ACTION]** Answer the open design questions that change scope
+  - OTP signup or Google-only login (decides whether task 5.10 builds the OTP UI or deletes the OTP code).
+  - Does the Creator role (1.6, 1.7) get its own separate spec? (Default: yes, not built in this pass.)
+  - Keep or remove notifications and settings (1.29), and Moderation, Gamification, Admin Access (1.28)? (Default: remove the three nav items.)
+  - **Supabase project (decided):** region Mumbai (`ap-south-1`). Plan: Free for now; the user upgrades to Pro after final testing and before real launch. Free projects pause after about a week of inactivity, so the production cutover (task 5.7) must happen on Pro. Still open: which connection string Railway should use (default assumption: session pooler, port 5432). Create the project and give the assistant the project reference only, never the keys.
+  - **PDF delivery mode (decided):** backend proxy. The Express server streams the PDF after the entitlement check and the Supabase URL is never exposed to the client. No signed-URL mode is built.
+  - **Existing PDFs on Cloudinary (optional, please decide):** the note metadata (title, price, owner) was lost with the old database. Do you want to **import** the existing Cloudinary PDFs into the private Supabase bucket and re-enter title and price for each through the admin panel (optional task 5.7), or **upload fresh** PDFs through the admin panel and skip the import? Also: delete the Cloudinary originals afterwards? Local files in `backend/uploads/` are never imported.
+  - **Cutover (decided):** simple. Supabase starts empty, the Railway backend is pointed at it, the first admin is created with the fixed `makeAdmin.js` against Postgres. No data copy, no maintenance window, no Atlas fallback. Rollback is `git revert` and a redeploy.
+  - **Local PDFs (decided):** the two PDFs in `backend/uploads/notes/`, including the resume, may be deleted (task 5.14).
+  - _Requirements: 2.7, 2.15, 2.28, 2.29, 2.40_
+
+- [x] 3. Write bug condition exploration test
+  - **Property 1: Bug Condition** - Audit defects across payments, PDF access, auth/OTP, admin, profile/dashboard and config
+  - **CRITICAL**: These tests MUST FAIL on unfixed code. Failure confirms the bug exists.
+  - **DO NOT attempt to fix the tests or the code when they fail**
+  - **NOTE**: The tests encode the expected behavior and will validate the fix when they pass after implementation
+  - **GOAL**: Surface counterexamples that confirm or refute the root-cause hypotheses in the design
+  - Set up test tooling first: `vitest`, `supertest`, `mongodb-memory-server` (to run the unfixed MongoDB build, see below) and `fast-check` in `backend/`, mocked Razorpay client, in-memory fake for `services/storage.js`; `vitest` with Testing Library for the frontend. Also prepare a real Postgres test database for the later Postgres build: embedded Postgres (`embedded-postgres` npm package, no Docker) with one `test_<random>` schema per test file, plus a separate dev Supabase project (keys in git-ignored `backend/.env.test`) for RLS, role and Storage checks
+  - Write the HTTP-level tests against the API contract (supertest against the exported `app`), so the same test file runs on the unfixed MongoDB build now and on the Postgres build later
+  - **No live database is reachable** (the old MongoDB is offline and disposable). On the current MongoDB build these tests therefore run against a **local or in-memory MongoDB** (`mongodb-memory-server`) with **seeded fixtures** (users, notes, bundles, purchases, a known admin and student), not against Railway or Atlas
+  - **Scoped PBT Approach**: the bugs are deterministic, so scope each property to the concrete failing case and use `fast-check` for the input space (item ids, amounts, filter objects, CSV cells)
+  - Cases from the design, each asserting expectedBehavior and the isBugCondition branch it covers:
+    - Payment mismatch: order for note A, `verify` with note B and a valid signature, expect 400 and no purchase (`isPaymentBug`)
+    - Concurrent verify: two parallel `verify` calls for one order, expect one purchase and one `purchases` increment (`isPaymentBug`)
+    - PDF leak: anonymous `GET /api/notes/:id`, expect no `pdfPath` or file location in the body (`isPdfAccessBug`)
+    - Non-string filter: `GET /api/notes?college[$ne]=x`, expect rejection or the operator ignored (`isPdfAccessBug`)
+    - OTP login: send, verify, then log in with the original password, expect 200 (`isAuthOtpBug`)
+    - OTP route: `POST /api/otp/send`, expect not 404 (`isAuthOtpBug`)
+    - Banned Google user: expect 403 and `isActive` still false (`isAuthOtpBug`)
+    - Secret fallback: unset `JWT_SECRET`, expect startup to fail fast (`isAuthOtpBug`)
+    - Admin notes: `GET /api/admin/notes` as admin, expect 200 (`isAdminBug`)
+    - Moderation: `PUT` a note with `status: 'approved'`, expect 200 and the state saved (`isAdminBug`)
+    - ProfileSetup render: render `/profile-setup` through `App`, expect no throw (`isProfileDashboardBug`)
+    - Bundle link: click a bundle card on Home, expect `/bundles/:id` (`isProfileDashboardBug`)
+    - Config: no credential string in tracked files, CORS from an unlisted origin returns 403 (`isConfigBug`)
+  - Run on UNFIXED code
+  - **EXPECTED OUTCOME**: Tests FAIL (this is correct, it proves the bugs exist)
+  - Document counterexamples found (for example "verify with note B records a purchase for note B", "`GET /api/notes/:id` returns `pdfPath`", "`/api/otp/send` returns 404")
+  - Where a hypothesis is refuted, record it and re-hypothesize before the fix tasks use it
+  - Mark the task complete when the tests are written, run, and failures are documented
+  - _Requirements: 1.1, 1.2, 1.9, 1.14, 1.15, 1.19, 1.20, 1.23, 1.24, 1.32, 1.34, 1.37, 1.41, 1.44, 2.1, 2.2, 2.9, 2.14, 2.15, 2.19, 2.20, 2.23, 2.24, 2.32, 2.34, 2.37, 2.41, 2.44_
+
+- [x] 4. Write preservation property tests (BEFORE implementing fix)
+  - **Property 2: Preservation** - Non-buggy behavior is unchanged
+  - **IMPORTANT**: Follow observation-first methodology
+  - Observe behavior on the UNFIXED (MongoDB) build, running against a **local or in-memory MongoDB (`mongodb-memory-server`) with seeded fixtures** because no live database is reachable, for inputs where `isBugCondition` is false, and record golden responses (status and envelope). Normalize ids and timestamps before comparison, because ids become uuids on Postgres
+  - Write property-based tests (`fast-check`) for these observed behaviors:
+    - Valid payment for the correct item, user and amount records one purchase, increments `purchases`, unlocks access (3.1)
+    - Price 0 grants access without a purchase (3.2)
+    - For random prices and each 10/20/30/40/50% code, the charged paise equals the observed rounded value; invalid or empty coupons return the observed 400/404 (3.3, 3.4)
+    - PDF access matrix over free/paid x direct/bundle/no purchase: entitled users get the file, others get 403 (3.5)
+    - Correct password returns a JWT, wrong password returns "Invalid credentials", active Google users get a JWT with role (3.6, 3.7)
+    - Every `/api/admin/*` and note/bundle write route returns 401/403 for anonymous and student callers; admin upload, settings, transactions and notification creation succeed (3.8, 3.9)
+    - Random valid string filters and sorts on `GET /api/notes` and `GET /api/bundles` return the same active items and `hasAccess` flags (3.10)
+    - Public pages render without login, `NoteView`, `BundleView`, `Dashboard`, `ProfileSetup` still require login (3.11)
+    - `/api/profile` create/read/update/delete keeps one profile per user (3.12)
+    - Response envelopes (`success` plus resource key), paths and methods of working endpoints are unchanged, and every resource carries `_id` next to `id` (3.13)
+    - `git check-ignore` still matches `.env` and `backend/uploads/` (3.14)
+  - Run tests on UNFIXED code
+  - **EXPECTED OUTCOME**: Tests PASS (this confirms the baseline behavior to preserve)
+  - Mark the task complete when the tests are written, run, and passing on unfixed code
+  - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 3.12, 3.13, 3.14_
+
+- [ ] 5. Fix for the project bug audit (44 defects plus the move to Supabase, grouped by area in order of work)
+
+  - [x] 5.1 Group 0: Make `makeAdmin.js` credential-free 
+    - Read the connection string from `dotenv` (`MONGODB_URI` until Group M is deployed, then `DATABASE_URL`) and the target email from `process.argv[2]`
+    - After the move to Supabase the script runs a parameterized `update users set role = 'admin' where email = $1 returning id`. It is how the first admin is created on the empty Supabase database: the user signs up, then runs `node makeAdmin.js <email>`
+    - Exit with a usage message when either value is missing
+    - Remove the hardcoded connection string and personal email
+    - In the final report state that the leaked `mongo` credential belonged to an offline Railway MongoDB (treated as burned) and that history scrubbing is optional and needs approval
+    - _Bug_Condition: isConfigBug(input) where containsCredential(input.file)_
+    - _Expected_Behavior: expectedBehavior(result) from design, Group 0_
+    - _Preservation: 3.14 (`.env` stays git-ignored)_
+    - _Requirements: 2.41, 3.14_
+
+  - [x] 5.2 Group M1: Postgres schema migrations with RLS on every table
+    - **Schema source:** the schema is derived from the Mongoose models in `backend/models/` plus the fixes in the design; no database is read. Mapping: `userModel.js` to `users`; `profileModel.js` to `profiles`; `noteModel.js` to `notes`; `bundleModel.js` to `bundles` and `bundle_notes`; `purchaseModel.js` to `purchases`; `otpModel.js` to `otps`; `adminAuditLogModel.js` to `admin_audit_logs`; `notificationModel.js` to `notifications`; `settingsModel.js` to `settings`. New tables with no model: `coupons`, `coupon_items`, `coupon_redemptions`, `view_logs`, `contact_messages`. Add versioned `db/migrations/*.sql`, applied with `supabase db push` or a small runner. Use the `public` schema, `uuid` keys (`gen_random_uuid()`), `timestamptz` `created_at`/`updated_at`. The custom `users` table is separate from `auth.users`
+    - Tables: `users` (`email citext unique`, `user_role` enum `student`/`admin`, `password_hash`, `google_id unique`, `is_active`, `token_version`, `must_reset_password`), `profiles` (`user_id unique`, `hobbies text[]`, lowercase `gender` check), `notes` (`pdf_path` storage key, `price >= 0` check, `status` check with `draft`/`pending`/`approved`/`rejected`/`inactive`/`active`, `featured`, `rejected_reason`, `last_edited_by`, `last_edited_at`, indexes including `pg_trgm`), `bundles`, `bundle_notes` (composite primary key, `note_id ... on delete restrict`), `purchases` (`order_id unique`, `payment_id unique`, coupon, fee, share and refund columns, `item_title` snapshot, `former_user_id`, `check (platform_fee + creator_share = amount)` when completed, partial unique indexes on completed `(user_id, note_id)` and `(user_id, bundle_id)`), `coupons`, `coupon_items`, `coupon_redemptions` (`purchase_id unique`), `otps`, `view_logs`, `admin_audit_logs` (`details jsonb`, `ip inet`), `notifications`, `settings`, `contact_messages`
+    - End every migration with `alter table ... enable row level security` for each table and create **no policies**. Run `revoke all on all tables in schema public from anon, authenticated` (and the same for sequences and functions)
+    - Add a CI check script that lists `public` tables with `relrowsecurity = false` and fails if any exist
+    - Create the private Storage bucket (`SUPABASE_NOTES_BUCKET`, default `notes-pdfs`) with `public: false`, 50 MB limit and `allowedMimeTypes: ['application/pdf']`, through a migration or setup script, with no storage policies
+    - _Bug_Condition: isConfigBug(input) where table without RLS OR bucket.public = true_
+    - _Expected_Behavior: Property 6 (every table has RLS and no policies, every bucket is private) from design_
+    - _Preservation: 3.12, 3.13 from design_
+    - _Requirements: 2.41, 2.42, 2.44, 3.12, 3.13_
+
+  - [x] 5.3 Group M3 and env foundation: Data-access layer and startup config
+    - Add `config/db.js` (`pg` `Pool`, small pool size, TLS on, throws on connect failure so `server.js` decides whether to exit) and a `withTransaction(fn)` helper (`BEGIN`/`COMMIT`/`ROLLBACK` on one client)
+    - Add `repositories/` modules `userRepo`, `profileRepo`, `noteRepo`, `bundleRepo`, `purchaseRepo`, `couponRepo`, `otpRepo`, `auditRepo`, `settingsRepo`, `contactRepo`. All SQL uses parameters, sort columns come from a whitelist, no `select *`, public mappers never output `pdf_path`, `password_hash`, `token_version` or other users' emails
+    - Mappers return both `id` and `_id` (same uuid) plus the existing camelCase shapes so the response envelope stays stable. Joins replace `populate`; public `uploadedBy` is `{ id, name }` only
+    - Hash passwords in one place (`utils/password.js`), no model hook. `userRepo.findForLogin()` is the only reader of `password_hash`
+    - Add `config/env.js` (validates `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_NOTES_BUCKET`, `JWT_SECRET`, `RAZORPAY_*`, `GOOGLE_CLIENT_ID`, `EMAIL_*`, `FRONTEND_URL`; checks `SUPABASE_URL` is https, `DATABASE_URL` starts with `postgres`, no `VITE_` variable holds a server secret; one message listing everything missing), `.env.example` (frontend, `VITE_*` only) and `backend/.env.example` (names only)
+    - Add `config/supabase.js` (service-role client, used for Storage only)
+    - Switch every controller from Mongoose models to repositories. Keep paths, methods and envelopes unchanged. Keep `models/` until the dead-code task (5.14) removes it
+    - **[USER ACTION]** Fill in the local `backend/.env` with the Supabase variables. The assistant does not edit real `.env` files
+    - Add `postgres error` mapping in `errorMiddleware` (`23505` to 409, `23503` to 409, `23514` to 400, no SQL text in the response)
+    - _Bug_Condition: isConfigBug(input) from design_
+    - _Expected_Behavior: Property 6 and Property 7 from design_
+    - _Preservation: 3.1, 3.5, 3.7, 3.10, 3.12, 3.13 from design_
+    - _Requirements: 2.14, 2.42, 2.44, 3.7, 3.12, 3.13_
+
+  - [x] 5.4 Group M4: Supabase Storage service and upload middleware
+    - Add `services/storage.js` with `uploadObject(key, buffer)`, `streamObject(key)` and `deleteObject(key)` behind one interface, plus an in-memory fake for tests
+    - Object key `notes/<note_id>/<random-uuid>.pdf`, stored in `notes.pdf_path`, never returned to clients
+    - `middleware/uploadMiddleware.js` uses `multer` memory storage (50 MB, one file), checks the MIME type and the `%PDF-` signature, uploads with `upsert: false`; on a database failure the object is removed, on an upload failure no row is written
+    - Delivery mode (decided in task 2): backend proxy only. `streamObject` pipes the object with `Content-Type: application/pdf`, `Content-Disposition: inline`, `Cache-Control: private, no-store`. The Supabase URL is never sent to the client. Do not build `createSignedUrl` unless the decision changes
+    - Delete after the database transaction commits; a failure is logged and an orphan-sweep script lists storage keys with no matching `notes.pdf_path`
+    - _Bug_Condition: isPdfAccessBug(input) where publicStorageUrl(note) OR storageObjectRemains(input)_
+    - _Expected_Behavior: Property 2 (PDFs stored privately, delivered only after entitlement) from design_
+    - _Preservation: 3.5 from design_
+    - _Requirements: 2.9, 2.12, 2.13, 3.5_
+
+  - [x] 5.5 Group M2: First admin on an empty Supabase project (no data migration)
+    - Decision: the old MongoDB data (users, notes, purchases, payments) was the user's own disposable test data and is **not migrated**. There is no migration script, no dry run and no migration report. Supabase starts empty
+    - Add a seed migration for `coupons` that reads the code list in `config/couponCodes.js` once (application configuration, not user data), so the 10 to 50% codes keep working
+    - Verify the fixed `makeAdmin.js` (task 5.1) against Postgres: sign up a user, run `node makeAdmin.js <email>`, confirm `role = 'admin'`, and confirm it exits with a usage message when the email or `DATABASE_URL` is missing
+    - _Bug_Condition: isConfigBug(input) from design (credential-free admin bootstrap)_
+    - _Expected_Behavior: Property 6 from design_
+    - _Preservation: 3.1, 3.5, 3.7, 3.10, 3.12, 3.13 from design_
+    - _Requirements: 2.41, 2.42_
+
+  - [x] 5.6 Write Supabase verification tests (RLS, private buckets, no leaked secrets)
+    - **Property 4: Bug Condition** - Platform security: RLS, private buckets, no leaked keys
+    - RLS: connect as `anon` and `authenticated` and assert no table can be read or written; the CI check finds no `public` table with `relrowsecurity = false`; add a deliberate test table without RLS and confirm the check fails
+    - Private buckets: every app bucket has `public = false`; an unauthenticated request to the object URL (public-style and authenticated-style) fails; no API response contains a Supabase storage URL; the frontend never receives a Supabase key
+    - Secret location: grep the built frontend bundle and tracked files for the service-role key, `DATABASE_URL` and any connection string; fail the test on a match
+    - Run against the Postgres build. These cannot fail on old code, so they are written here as regression guards
+    - **EXPECTED OUTCOME**: Tests PASS once tasks 5.2 to 5.4 are done
+    - _Requirements: 2.41, 2.42, 2.44_
+
+  - [ ] 5.7 Group M4/M5: (import skipped by user decision; cutover is a user action) Optional PDF import and cutover to Supabase
+    - **[USER APPROVAL] Optional PDF import (only if the user chose to import in task 2):** add `scripts/import-pdfs-from-cloudinary.js` that downloads each PDF from Cloudinary (using the old keys, retired afterwards), uploads it under `notes/<note_id>/<uuid>.pdf` in the private bucket, verifies size and SHA-256, is resumable, and prints the new storage keys. The note metadata is lost, so the user re-enters title, price and other fields through the admin panel to create each `notes` row. If the user chose fresh uploads, skip this step. Local files in `backend/uploads/` are not imported. Show a dry-run listing and wait for the go-ahead; deleting the Cloudinary originals is a separate step, only with approval
+    - **[USER ACTION]** Before the production cutover, upgrade the Supabase project (Mumbai, `ap-south-1`) from Free to Pro. Free projects pause after about a week of inactivity, so do not cut over on Free. Testing before this point may use Free
+    - **Cutover (simple):** point the Railway backend at Supabase by switching its env vars (`DATABASE_URL`, `SUPABASE_*`), deploy, create the first admin with `makeAdmin.js` (task 5.5), then smoke test (login, buy a test note, view the PDF). There is no data copy and no maintenance window
+    - Rollback: `git revert` of the deployment commits and a redeploy. No rollback to MongoDB is needed beyond that, because no live MongoDB data exists
+    - _Bug_Condition: isPdfAccessBug(input) where publicStorageUrl(note)_
+    - _Expected_Behavior: Property 2 from design_
+    - _Preservation: 3.1, 3.5, 3.13 from design_
+    - _Requirements: 2.9, 2.14, 2.41, 3.1, 3.5, 3.13_
+
+  - [x] 5.8 Group A: Payments, coupons, revenue (1.1 to 1.8), on Postgres
+    - `createOrder` inserts a `purchases` row with `status = 'pending'`, `user_id`, `item_type`, the item reference, expected `amount` and `order_id`; return 409 when the user already owns the item
+    - `verifyPayment` loads the pending row by `order_id` and `user_id` (404 for another user's order), ignores `itemType`/`itemId`/`amount` from the body, checks the paid amount with `razorpay.payments.fetch`
+    - Run verify in one transaction: `select ... for update`, return the existing result when the status is not `pending` (replay is harmless), update to `completed` with `payment_id`, increment `purchases`, redeem the coupon, store fee and share. Map `23505` to 409 and roll back everything
+    - Remove body, signature and expected-HMAC logging; compare with `crypto.timingSafeEqual` on equal-length buffers; use the single client from `config/razorpay.js`, delete the duplicate in the controller; no import-time throw
+    - Coupons: `couponRepo` and a shared `applyCoupon` used by `validateCoupon` and `createOrder`; return 400 for non-string input; redemption inside the verify transaction (lock the coupon row, check expiry, `active`, `max_uses`, per-user count from `coupon_redemptions`, insert the redemption, increment `used_count`); a rule that fails at verify time is logged, the paid purchase is still recorded; keep the 10 to 50% rounding and the amount unit identical
+    - Remove the code list from `pages/BundleView.tsx`; `handleApplyCoupon` calls `validateCoupon` (no Razorpay order); add the same coupon input to `pages/NoteView.tsx`; retire `config/couponCodes.js` after seeding
+    - Store `platform_fee = round(amount * 0.05, 2)` and `creator_share = amount - platform_fee`; `getStats` reports gross and net with `sum()` queries
+    - `refundTransaction` validates the amount, claims the purchase atomically (`refund_status = 'processing'`), calls `razorpay.payments.refund` outside any open transaction, then updates the refund columns; clear `refund_status` if Razorpay fails. Only full refunds revoke access; `getUserPurchases` returns only `completed`
+    - Creator role (1.7) is not built; document it as not implemented and make sure no UI mentions it
+    - _Bug_Condition: isPaymentBug(input) from design_
+    - _Expected_Behavior: Property 1 (payments are bound to the server-side order) from design_
+    - _Preservation: 3.1, 3.2, 3.3, 3.4 from design_
+    - _Requirements: 2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7, 2.8, 3.1, 3.2, 3.3, 3.4_
+
+  - [x] 5.9 Group B: PDF access and catalog (1.9 to 1.13, 1.30 to 1.33), on Postgres and Storage
+    - Add `utils/entitlement.js` exporting `hasAccess(user, note)` as one SQL query (free, completed direct purchase, or completed bundle purchase joined through `bundle_notes`) and a set-based version for list endpoints; call it from `noteController`, `bundleController`, `paymentController.checkAccess` and `viewerController`; inactive items return 404 for non-admins and `createOrder`/`viewNote` reject them
+    - Public and user-facing queries use explicit column lists without `pdf_path`; only `viewerController` and the delete path read it through `noteRepo.getStorageKey(id)`
+    - `viewNote` checks entitlement, then streams the file from the private bucket through the backend proxy (decided in task 2; no signed URL, no Supabase URL in any response)
+    - Add `POST /api/viewer/:id/token` (login JWT in header) returning a 60 s viewer token (`aud: 'pdf-view'`); `viewNote` checks the user exists and is active, the note is `active`, inserts a `view_logs` row (user, note, time, IP); return a clear 401 handled as an expired session
+    - `pages/SecurePDFViewer.tsx`: delete `downloadFakePDF` and the alert, block save/print silently, load pdf.js once (keep the `index.html` tag), add `catch` and a bounded retry with an error state; update `services/notesService.ts` `getNotePDFUrl`
+    - `deleteNote` runs in a transaction; the `bundle_notes` restrict foreign key blocks deletion while a bundle references the note (return 409 listing the bundles, or remove from bundles first when the admin confirms); `storage.deleteObject` after commit; `purchases.item_title` keeps history readable
+    - Upload validation: MIME type and `%PDF-` signature, finite non-negative `price`, enum `status`, return 400; remove the `bulkImportNotes` stub and related UI
+    - Add `cleanFilters` (string values only, `ILIKE` with `%`, `_`, `\` escaped, sort from a whitelist, `limit` capped at 50); add `category` and `title` filters
+    - View counting uses `update notes set views = views + 1`, once per user or session; `createBundle` accepts `price: 0` and the composite key de-duplicates notes; `updateBundle` accepts metadata fields
+    - _Bug_Condition: isPdfAccessBug(input) from design_
+    - _Expected_Behavior: Property 2 (PDFs reachable only through entitlement) from design_
+    - _Preservation: 3.2, 3.5, 3.10 from design_
+    - _Requirements: 2.9, 2.10, 2.11, 2.12, 2.13, 2.30, 2.31, 2.32, 2.33, 3.2, 3.5, 3.10_
+
+  - [x] 5.10 Group C: Authentication, OTP, Google (1.14 to 1.22), on Postgres
+    - Add `utils/jwt.js` with `getJwtSecret()` that throws when unset in every environment; use it in `authController`, `authMiddleware` and `viewerController` (do this first, it unblocks login). Supabase Auth and Supabase JWTs are not used
+    - Fix the double hash: `verifyOTP` inserts the user with the single hash from `otps.password_hash`; no hook rehashes it. Single-hash accounts stay untouched
+    - Per task 2: mount `app.use('/api/otp', otpRoutes)` and add signup, OTP entry and resend screens to `components/AuthForm.tsx`, or delete the OTP code if Google-only
+    - `POST /api/auth/register`: remove it or keep it only behind OTP verification; write `name`, lowercase email, enforce a password policy, generic errors, catch duplicates through `23505`; update `authService.register`
+    - OTP hardening: `crypto.randomInt(100000, 1000000)`, store `code_hash`, atomic `attempts = attempts + 1` with a limit of 5, resend cooldown from `last_sent_at`, no new expiry on resend, never log or return the code, neutral message for existing accounts, expired rows cleaned on each send and by a scheduled job
+    - Add `helmet`, `express-rate-limit` (login, OTP, coupon, create-order, Google callback) and `express.json({ limit: '100kb' })`
+    - Google: reject inactive users with 403 without touching `is_active`, require `email_verified`, link accounts only under a documented rule and store `google_id`, return `isNewUser`
+    - `/auth/me` returns `id`, `email`, `name`, `role`, `isActive` and a profile summary (left join on `profiles`); compare `token_version` on each request; replace the `google-auth-` special case with a null `password_hash` plus `google_id`
+    - `services/api.ts`: clear the session and redirect only when a request that sent a token gets 401 on a non-auth route; `/auth/login` errors pass through to the form
+    - _Bug_Condition: isAuthOtpBug(input) from design_
+    - _Expected_Behavior: Property 3 (authentication and OTP are correct and abuse-resistant) from design_
+    - _Preservation: 3.6, 3.7, 3.13 from design_
+    - _Requirements: 2.14, 2.15, 2.16, 2.17, 2.18, 2.19, 2.20, 2.21, 2.22, 3.6, 3.7, 3.13_
+
+  - [x] 5.11 Group D, E and G: Admin, profile/dashboard, configuration
+    - **Group D (1.23 to 1.29):**
+      - `getAdminNotes` and `getAdminTransactions` use `left join users` on `uploaded_by` and fall back to `item_title`; in `pages/Admin.tsx` load each section independently (`Promise.allSettled` or separate effects) with a per-section error state
+      - Use the extended `notes.status` values with `active` as the published value (no data change); `featured`, `rejected_reason`, `last_edited_by`, `last_edited_at` are real columns; public queries stay on `active`
+      - Add `logAdminAction(req, action, target, details)` with a redaction list, called from `updateUser`, `deleteUser`, `toggleBan`, note and bundle writes, in the same transaction as the change; `updateAdminNote` logs only changed field names
+      - **[USER ACTION]** Confirm the number of proxies in front of the backend on Railway (expected: one) after the first deployment, then set `app.set('trust proxy', 1)` so audit entries and rate limits use the real client IP
+      - Audit CSV export: authenticated `fetch` that saves the blob; server joins rows with `\n`, quotes every field, prefixes a single quote to values starting with `=`, `+`, `-`, `@`
+      - User management UI (ban/unban, role change, delete, detail); role validated by the enum and the controller; last-admin protection in a transaction that locks the admin rows first; `deleteUser` sets `former_user_id` and keeps purchase rows
+      - Per task 2: remove Moderation, Gamification and Admin Access from the nav and `SectionKey`; whitelist settings keys, and add a public banner endpoint or remove the notification and settings sections
+    - **Group E (1.34 to 1.39):**
+      - Pass `user` and `setUser` to `<ProfileSetup />` in `App.tsx`; call `updateUserProfile(profile)` from `ProfileSetup` and `Dashboard`; send `hobbies` as an array and lowercase `gender`; use `undefined` for an empty gender; backend upserts with `on conflict (user_id) do update`
+      - Dashboard fetches `GET /api/profile` and `GET /api/payments/purchases` (joined note or bundle and bundle notes); use `itemType` `note`/`bundle` and `_id`/`id`; expand bundle purchases to notes; link "Open" to `/notes/:id`; replace mock-shaped types in `types.ts`
+      - Link bundle cards in `pages/Home.tsx` to `/bundles/:id`; remove or implement the `/admin/bundles` link; add `pages/NotFound.tsx` and a `*` route
+      - Add `POST /api/contact` (validation, rate limit, `contact_messages` insert, optional email); `pages/Contact.tsx` shows the real result
+    - **Group G (1.42 to 1.44):**
+      - Mail transport uses `EMAIL_PORT` and `EMAIL_SECURE` and drops `rejectUnauthorized: false`
+      - Remove backend packages from the root `package.json`; remove `mysql2` and `axios` from `backend/package.json`; add `pg` and `@supabase/supabase-js`; move `nodemon` to the backend and set `dev` to `nodemon server.js`
+      - Remove `GEMINI_API_KEY` from `vite.config.ts`, rewrite `README.md` for this project (including the Vercel and Railway setup), remove the `aistudiocdn` importmap from `index.html`
+      - `services/api.ts` throws a clear error if `VITE_API_URL` is unset in production and uses `http://localhost:5000/api` in development
+      - CORS: explicit origin list from `FRONTEND_URL`, rejected origin returns 403; controllers log the error and return generic messages; `errorMiddleware` returns generic text for 500s
+      - Split `app.js` (create app) from `server.js` (connect and listen); mount `/api/auth/google` before `/api/auth` and list every route in the index
+      - Startup logs (without values) that the service-role key and `DATABASE_URL` are set, and a check script confirms every `public` table has RLS and the notes bucket exists and is private
+      - **[USER ACTION]** Move server secrets out of the root `.env` into `backend/.env` (local) and Railway (deployed). The assistant does not edit real `.env` files
+      - Run `npm install` and a build in both packages
+    - _Bug_Condition: isAdminBug(input), isProfileDashboardBug(input), isConfigBug(input) from design_
+    - _Expected_Behavior: Property 4, Property 5 and Property 6 from design_
+    - _Preservation: 3.8, 3.9, 3.11, 3.12, 3.13, 3.14 from design_
+    - _Requirements: 2.23, 2.24, 2.25, 2.26, 2.27, 2.28, 2.29, 2.34, 2.35, 2.36, 2.37, 2.38, 2.39, 2.42, 2.43, 2.44, 3.8, 3.9, 3.11, 3.12, 3.13, 3.14_
+
+  - [x] 5.12 Verify bug condition exploration test now passes
+    - **Property 1: Expected Behavior** - Audit defects across payments, PDF access, auth/OTP, admin, profile/dashboard and config
+    - **IMPORTANT**: Re-run the SAME tests from task 3, now against the Postgres build. Do NOT write new tests
+    - The tests from task 3 encode the expected behavior
+    - **EXPECTED OUTCOME**: Tests PASS (confirms the bugs are fixed)
+    - _Requirements: 2.1, 2.2, 2.9, 2.14, 2.15, 2.19, 2.20, 2.23, 2.24, 2.32, 2.34, 2.37, 2.41, 2.44_
+
+  - [x] 5.13 Verify preservation and Supabase tests still pass
+    - **Property 2: Preservation** - Non-buggy behavior is unchanged
+    - **IMPORTANT**: Re-run the SAME tests from task 4 against the Postgres build (ids and timestamps normalized), and the SAME Supabase verification tests from task 5.6 (RLS, private buckets, no leaked secrets). Do NOT write new tests
+    - **EXPECTED OUTCOME**: Tests PASS (confirms no regressions, no table without RLS, no public bucket)
+    - Confirm all tests still pass after the fix
+
+  - [x] 5.14 Group F: Delete dead code and retired platform code (last)
+    - Search for imports of each file immediately before deleting, and use `git rm` so every deletion can be reverted
+    - Delete `components/SecurePDFViewer.tsx`, `pages/Home.backup.tsx`, `index.backup.css`, `services/mockBackend.ts`
+    - Delete `components/Navbar.tsx`, `components/SearchBar.tsx`, `components/FilterBar.tsx`, `components/NotesTable.tsx`
+    - Make `backend/services/emailService.js` the single mail helper used by `otpController`, or delete it, whichever is smaller; keep `backend/config/razorpay.js` (used by Group A)
+    - Delete the root `query` file and unused exports `loginUser`, `getNoteById`, `startPayment`, `confirmPayment`, `checkPaymentStatus`
+    - Do not carry the `college`/`course`/`semester` fields on `User` into the schema; confirm no code reads them
+    - Delete `backend/uploads/notes/*.pdf` (the user approved deleting both files, one is a personal resume).
+    - Remove Mongoose and MongoDB once Postgres is in place and tasks 5.12 and 5.13 pass: delete `backend/models/*.js`, the Mongoose connection code, and the `mongoose` and `mongodb` dependencies from `backend/package.json`; delete `mongodb-memory-server` once the task 3 and 4 suites run only against Postgres; delete the Cloudinary configuration, `cloudinary`, `multer-storage-cloudinary`, `MONGODB_URI` and the Cloudinary keys. Run `npm install` after. The user may then delete the Cloudinary assets and the unused Atlas users or project
+    - Re-run both builds and the full test suite after the deletions
+    - _Bug_Condition: isDeadCodeBug(input) from design_
+    - _Expected_Behavior: Property 6 (no unused or duplicate files or exports) from design_
+    - _Preservation: 3.13, 3.14 from design_
+    - _Requirements: 2.40, 3.13, 3.14_
+
+- [x] 6. Checkpoint - Ensure all tests pass
+  - Ensure all tests pass (task 3 and task 4 suites, the Supabase verification suite, both builds), ask the user if questions arise.
+  - Confirm the final report lists the user-only actions still outstanding (optional Railway MongoDB and unused Atlas cleanup, `.env` moves, Supabase project creation, Pro upgrade before production, proxy depth, the decision on importing Cloudinary PDFs, deletion of the Cloudinary originals, optional history scrub)
+
+- [ ] 7. Configure Vercel and Railway deployment and environment variables
+  - Repo side done; user steps listed in README
+  - **Railway (backend):**
+    - **Prerequisite [USER ACTION]:** the Railway plan is expired. Before this task, the user needs a working paid Railway plan or trial credit, otherwise the backend cannot be deployed. Backend hosting stays on Railway and the frontend on Vercel
+    - Set the service root directory to `backend`, build with `npm ci`, start with `npm start` (`node server.js`), health check on a lightweight route (for example `GET /api/health`, add it if missing)
+    - Set variables in Railway only: `DATABASE_URL` (Supabase session-pooler string), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_NOTES_BUCKET`, `JWT_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `GOOGLE_CLIENT_ID`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASSWORD`, `FRONTEND_URL` (the Vercel production URL, comma-separated for previews or a custom domain), `NODE_ENV=production`. `PORT` is provided by Railway; the server must listen on it
+    - Do **not** set `MONGODB_URI` or any `CLOUDINARY_*` variable on Railway
+    - Set `app.set('trust proxy', 1)` (task 5.11) and confirm the audit log and rate limiter show the real client IP
+  - **Vercel (frontend):**
+    - Framework preset Vite, build `vite build`, output `dist`; add the SPA rewrite in `vercel.json` (all paths to `/index.html`) so deep links such as `/bundles/:id` and the 404 page work. The app uses a hash-style redirect in `api.ts` (`/#/auth`), so confirm the router type and match the rewrite to it
+    - Set variables in Vercel only: `VITE_API_URL` (the Railway public URL plus `/api`) and `VITE_GOOGLE_CLIENT_ID`. Set them for Production and, if used, Preview. No Supabase variable of any kind goes to Vercel
+  - **Third-party settings:** add the Vercel domain to the Google OAuth authorized JavaScript origins; set the Razorpay live keys and webhook (if used) to the Railway URL; confirm the mail provider accepts the Railway egress
+  - **[USER ACTION]** Create the Railway and Vercel projects, paste the secrets into their dashboards, and add the domains. The assistant prepares `vercel.json`, the Railway settings list and `.env.example` files, and does not handle real secret values
+  - **Deployment verification (staging, then production):**
+    - CORS accepts only the Vercel origin and returns 403 for others
+    - The built frontend bundle contains no Supabase key, `DATABASE_URL` or server secret (re-run the grep from task 5.6)
+    - The startup check passes: every `public` table has RLS enabled with no policies, the notes bucket exists and is private
+    - Smoke test: login, Google sign-in, buy a test note with Razorpay test keys, open the PDF through the viewer token, confirm no storage location appears in any response, open the admin panel, export the audit log, and confirm Railway logs show real client IPs and no secrets
+  - Document the full variable table (name, where it is set, public or secret) in `README.md`
+  - _Bug_Condition: isConfigBug(input) where requiredEnvVarMissing(input.env) OR secret in [frontendBundle, VercelEnv]_
+  - _Expected_Behavior: Property 6 (service-role key and DATABASE_URL only in Railway, explicit CORS list, startup validation) from design_
+  - _Preservation: 3.13, 3.14 from design_
+  - _Requirements: 2.41, 2.42, 2.43, 2.44, 3.13, 3.14_

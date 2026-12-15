@@ -1,27 +1,29 @@
-const User = require('../models/userModel');
+const userRepo = require('../repositories/userRepo');
+const { generateAuthToken } = require('../utils/token');
+const { respondDbError } = require('../utils/dbErrors');
 const { OAuth2Client } = require('google-auth-library');
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
+// Account linking rule:
+//  1. The Google account must have a verified email (email_verified is true).
+//  2. A user already linked to this Google id (users.google_id = sub) signs in.
+//  3. Otherwise a user with the same (lowercased) email is linked, and only if that user has no Google id
+//     yet. An account linked to a different Google id is refused. Linking is safe because Google verified the
+//     email and the OTP and password signups also verify or own that email.
+//  4. Otherwise a new Google-only account (no password) is created.
+// An inactive (banned) user is refused with 403 and is_active is never changed here.
 exports.googleAuth = async (req, res) => {
   try {
-    console.log('\n🔐 ═══════════════════════════════════');
-    console.log('GOOGLE OAUTH REQUEST');
-    console.log('═══════════════════════════════════\n');
-    
-    const { credential } = req.body;
+    const { credential } = req.body || {};
 
-    if (!credential) {
-      console.error('❌ No credential provided');
+    if (!credential || typeof credential !== 'string') {
       return res.status(400).json({
         success: false,
         message: 'Google credential is required'
       });
     }
 
-    console.log('🔍 Verifying Google token...');
-
-    // Verify Google token
     let ticket;
     try {
       ticket = await client.verifyIdToken({
@@ -29,9 +31,7 @@ exports.googleAuth = async (req, res) => {
         audience: process.env.GOOGLE_CLIENT_ID
       });
     } catch (verifyError) {
-      console.error('❌ Token verification failed:', verifyError.message);
-      console.log('═══════════════════════════════════\n');
-      
+      console.error('Google token verification failed:', verifyError.message);
       return res.status(401).json({
         success: false,
         message: 'Invalid Google token. Please try again.'
@@ -41,124 +41,82 @@ exports.googleAuth = async (req, res) => {
     const payload = ticket.getPayload();
     const { email, name, picture, sub: googleId } = payload;
 
-    if (!email) {
-      console.error('❌ No email in Google token');
-      console.log('═══════════════════════════════════\n');
-      
+    if (!email || !googleId) {
       return res.status(400).json({
         success: false,
         message: 'Email not provided by Google'
       });
     }
-
-    console.log('✅ Google token verified');
-    console.log('   Email:', email);
-    console.log('   Name:', name);
-    console.log('   Google ID:', googleId);
-
-    // Check if user exists
-    console.log('🔍 Checking database for existing user...');
-    let user = await User.findOne({ email: email.toLowerCase() });
-
-    if (user) {
-      console.log('✅ Existing user found');
-      console.log('   User ID:', user._id);
-      console.log('   Role:', user.role);
-      
-      // Update Google info if not set
-      let updated = false;
-      if (!user.googleId) {
-        user.googleId = googleId;
-        updated = true;
-      }
-      if (!user.profilePicture && picture) {
-        user.profilePicture = picture;
-        updated = true;
-      }
-      if (!user.isActive) {
-        user.isActive = true;
-        updated = true;
-      }
-      
-      if (updated) {
-        await user.save();
-        console.log('✅ User info updated');
-      }
-    } else {
-      console.log('🆕 Creating new user...');
-      
-      try {
-        user = await User.create({
-          email: email.toLowerCase(),
-          name: name || email.split('@')[0],
-          googleId,
-          profilePicture: picture || '',
-          role: 'student',
-          password: 'google-auth-' + Date.now() + '-' + Math.random().toString(36),
-          isActive: true
-        });
-
-        console.log('✅ New user created successfully!');
-        console.log('   User ID:', user._id);
-        console.log('   Email:', user.email);
-        console.log('   Name:', user.name);
-      } catch (createError) {
-        console.error('❌ Failed to create user:', createError.message);
-        console.log('═══════════════════════════════════\n');
-        
-        return res.status(500).json({
-          success: false,
-          message: 'Failed to create user account'
-        });
-      }
+    if (payload.email_verified !== true) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your Google email address is not verified'
+      });
     }
 
-    // Verify user in database
-    const verifyUser = await User.findById(user._id);
-    if (!verifyUser) {
-      console.error('❌ User not found after save!');
-      console.log('═══════════════════════════════════\n');
-      
+    let user = (await userRepo.findByGoogleId(googleId)) || (await userRepo.findByEmail(email));
+    let isNewUser = false;
+
+    if (user) {
+      if (!user.isActive) {
+        return res.status(403).json({
+          success: false,
+          message: 'Account is deactivated. Please contact support.'
+        });
+      }
+      if (user.googleId && user.googleId !== googleId) {
+        return res.status(403).json({
+          success: false,
+          message: 'This email is linked to a different Google account'
+        });
+      }
+      if (!user.googleId || (!user.profilePicture && picture)) {
+        user = await userRepo.updateGoogleInfo(user.id, { googleId, profilePicture: picture });
+      }
+    } else {
+      // Google-only accounts have no password hash.
+      user = await userRepo.create({
+        email,
+        name: name || email.split('@')[0],
+        googleId,
+        profilePicture: picture || '',
+        role: 'student',
+        passwordHash: null,
+        isActive: true
+      });
+      isNewUser = true;
+    }
+
+    const authUser = await userRepo.findAuthById(user.id);
+    if (!authUser) {
       return res.status(500).json({
         success: false,
         message: 'Failed to save user to database'
       });
     }
-    
-    console.log('✅ User verified in database');
 
-    // Generate JWT token
-    console.log('🔑 Generating JWT token...');
-    const token = user.generateAuthToken();
-    console.log('✅ Token generated');
+    const token = generateAuthToken(user, authUser.tokenVersion);
 
-    const response = {
+    res.status(200).json({
       success: true,
       message: 'Login successful! Welcome to SelfWinner 🎉',
       token,
+      isNewUser,
       user: {
-        id: user._id,
+        id: user.id,
         email: user.email,
         name: user.name,
         role: user.role,
-        profilePicture: user.profilePicture || ''
+        profilePicture: user.profilePicture || '',
+        isNewUser
       }
-    };
-
-    console.log('✅ Sending success response');
-    console.log('═══════════════════════════════════\n');
-    
-    res.status(200).json(response);
-
+    });
   } catch (error) {
-    console.error('❌ Google auth error:', error.message);
-    console.error('   Stack:', error.stack);
-    console.log('═══════════════════════════════════\n');
-    
+    console.error('Google auth error:', error.message);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Google authentication failed',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      message: 'Google authentication failed'
     });
   }
 };

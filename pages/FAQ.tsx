@@ -52,7 +52,7 @@ const FAQ: React.FC = () => {
     {
       id: 6,
       question: "Why can't I download the PDF?",
-      answer: "To protect creators' hard work, prevent piracy and unfair sharing, and keep prices low for everyone. This ensures a fair academic ecosystem.",
+      answer: "To protect the authors' hard work, prevent piracy and unfair sharing, and keep prices low for everyone. This ensures a fair academic ecosystem.",
       category: ['all', 'content']
     },
     {
@@ -76,7 +76,7 @@ const FAQ: React.FC = () => {
     {
       id: 10,
       question: "Who uploads the notes?",
-      answer: "Currently: Admin (SelfWinner). Later: Verified student creators and teachers. Every note goes through quality checks.",
+      answer: "Currently: Admin (SelfWinner). Every note goes through quality checks.",
       category: ['all', 'content']
     },
 
@@ -249,7 +249,7 @@ const FAQ: React.FC = () => {
               Frequently Asked <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-500">Questions</span>
             </h1>
             <p className="text-lg text-secondary/70 max-w-2xl mx-auto leading-relaxed">
-              Have questions about refunds, access, or how to become a creator on SelfWinner? We've got you covered.
+              Have questions about refunds, access, or how SelfWinner works? We've got you covered.
             </p>
              <div className="absolute top-[-1%] right-[10%] rounded-2xl flex items-center justify-center opacity-80 p-3" style={{ width: '300px', height: '300px', animation: 'float 8s ease-in-out 4s infinite', zIndex: -1 }}>
   <img 

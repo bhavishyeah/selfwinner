@@ -52,7 +52,30 @@ export const getAdminAuditLogs = async (params?: { actionType?: string; adminEma
       const { data } = await api.get('/admin/audit-logs', { params });
   return data?.logs || [];
 };
-export const getAdminAuditLogsExportUrl = () => `${import.meta.env.VITE_API_URL}/api/admin/audit-logs/export`;
+// Authenticated download (the request interceptor adds the Authorization header); returns the CSV blob.
+export const exportAdminAuditLogsCsv = async (): Promise<Blob> => {
+  const { data } = await api.get('/admin/audit-logs/export', { responseType: 'blob' });
+  return data;
+};
+
+export const getAdminUser = async (id: string) => {
+  const { data } = await api.get(`/admin/users/${id}`);
+  return data?.user;
+};
+
+export const updateAdminUser = async (id: string, payload: { role?: string; isActive?: boolean }) => {
+  const { data } = await api.put(`/admin/users/${id}`, payload);
+  return data?.user;
+};
+
+export const toggleAdminUserBan = async (id: string) => {
+  const { data } = await api.put(`/admin/users/${id}/ban`);
+  return data?.user;
+};
+
+export const deleteAdminUser = async (id: string) => {
+  await api.delete(`/admin/users/${id}`);
+};
 
 export const updateAdminNotification = async (id: string, payload: Record<string, any>) => {
   const { data } = await api.patch(`/admin/notifications/${id}`, payload);

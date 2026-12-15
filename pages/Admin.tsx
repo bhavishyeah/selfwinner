@@ -13,11 +13,15 @@ import {
   createAdminNotification,
   getAdminNotifications,
   getAdminAuditLogs,
-  getAdminAuditLogsExportUrl,
+  exportAdminAuditLogsCsv,
+  getAdminUser,
+  updateAdminUser,
+  toggleAdminUserBan,
+  deleteAdminUser,
   updateAdminNotification
 } from '../services/adminService';
 
-type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'moderation' | 'gamification' | 'notifications' | 'admins' | 'audit';
+type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'notifications' | 'audit';
 
 const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'upload', label: 'Upload Note', icon: 'fa-upload' },
@@ -26,10 +30,7 @@ const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'notes', label: 'Notes', icon: 'fa-file-alt' },
   { key: 'payments', label: 'Payments', icon: 'fa-credit-card' },
   { key: 'settings', label: 'Settings', icon: 'fa-cog' },
-  { key: 'moderation', label: 'Moderation', icon: 'fa-shield-alt' },
-  { key: 'gamification', label: 'Gamification', icon: 'fa-trophy' },
   { key: 'notifications', label: 'Notifications', icon: 'fa-bell' },
-  { key: 'admins', label: 'Admin Access', icon: 'fa-user-lock' },
   { key: 'audit', label: 'Audit Log', icon: 'fa-history' }
 ];
 
@@ -64,32 +65,67 @@ const Admin: React.FC = () => {
   const [uploadLoading, setUploadLoading] = useState(false);
 
   const isAdmin = authService.isAdmin();
+  const currentUserId = authService.getStoredUser()?.id;
 
+  const [sectionErrors, setSectionErrors] = useState<Record<string, string>>({});
+  const [userDetail, setUserDetail] = useState<any>(null);
+
+  const errorText = (reason: any) => reason?.response?.data?.message || reason?.message || 'Could not load this section';
+
+  // Every section loads on its own: one failing endpoint only marks its own section.
   useEffect(() => {
+    const jobs: { key: SectionKey; run: () => Promise<any>; apply: (value: any) => void }[] = [
+      { key: 'dashboard', run: getAdminStats, apply: setStats },
+      { key: 'users', run: () => getAdminUsers(), apply: setUsers },
+      { key: 'notes', run: () => getAdminNotes(), apply: (v) => setNotes(v?.notes || []) },
+      { key: 'payments', run: () => getAdminTransactions(), apply: setTransactions },
+      { key: 'settings', run: getAdminSettings, apply: setSettings },
+      { key: 'notifications', run: getAdminNotifications, apply: setNotifications },
+      { key: 'audit', run: () => getAdminAuditLogs({}), apply: setAuditLogs }
+    ];
     const load = async () => {
-      try {
-        const [statsData, usersData, notesData, txData, settingsData, notificationData, logsData] = await Promise.all([
-          getAdminStats(),
-          getAdminUsers(),
-          getAdminNotes(),
-          getAdminTransactions(),
-          getAdminSettings(),
-          getAdminNotifications(),
-          getAdminAuditLogs({})
-        ]);
-        setStats(statsData);
-        setUsers(usersData);
-        setNotes(notesData?.notes || []);
-        setTransactions(txData);
-        setSettings(settingsData);
-        setNotifications(notificationData);
-        setAuditLogs(logsData);
-      } finally {
-        setLoading(false);
-      }
+      const results = await Promise.allSettled(jobs.map((job) => job.run()));
+      const errors: Record<string, string> = {};
+      results.forEach((result, i) => {
+        if (result.status === 'fulfilled') jobs[i].apply(result.value);
+        else errors[jobs[i].key] = errorText(result.reason);
+      });
+      setSectionErrors(errors);
+      setLoading(false);
     };
     load();
   }, []);
+
+  const refreshUsers = async () => {
+    try {
+      setUsers(await getAdminUsers());
+    } catch (err: any) {
+      setSectionErrors((prev) => ({ ...prev, users: errorText(err) }));
+    }
+  };
+
+  const runUserAction = async (action: () => Promise<any>) => {
+    try {
+      await action();
+      await refreshUsers();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Action failed');
+    }
+  };
+
+  const downloadAuditCsv = async () => {
+    try {
+      const blob = await exportAdminAuditLogsCsv();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'admin-audit-logs.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setSectionErrors((prev) => ({ ...prev, audit: 'Export failed' }));
+    }
+  };
 
   const filteredUsers = useMemo(() => {
     return users.filter((u) => {
@@ -137,6 +173,9 @@ const Admin: React.FC = () => {
               <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500">Loading admin data...</div>
             ) : (
               <>
+                {sectionErrors[activeSection] && (
+                  <div role="alert" className="mb-4 rounded-lg bg-rose-100 px-4 py-3 text-sm text-rose-700">Could not load this section: {sectionErrors[activeSection]}</div>
+                )}
                 {activeSection === 'upload' && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 max-w-3xl">
                     <h3 className="text-lg font-semibold mb-4">Upload New Note</h3>
@@ -222,7 +261,7 @@ const Admin: React.FC = () => {
                       <table className="w-full min-w-[760px] text-sm">
                         <thead>
                           <tr className="border-b border-slate-200 text-left text-slate-500">
-                            <th className="py-2">Email</th><th className="py-2">Role</th><th className="py-2">Status</th><th className="py-2">Joined</th>
+                            <th className="py-2">Email</th><th className="py-2">Role</th><th className="py-2">Status</th><th className="py-2">Joined</th><th className="py-2">Actions</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -232,6 +271,21 @@ const Admin: React.FC = () => {
                               <td className="py-2 capitalize">{u.role}</td>
                               <td className="py-2">{u.isActive ? 'Active' : 'Inactive'}</td>
                               <td className="py-2">{new Date(u.createdAt).toLocaleDateString()}</td>
+                              <td className="py-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button className="rounded bg-slate-100 px-2 py-1" onClick={async () => { try { setUserDetail(await getAdminUser(u._id)); } catch (err: any) { alert(err?.response?.data?.message || 'Could not load user'); } }}>Details</button>
+                                  <select value={u.role} disabled={u._id === currentUserId} onChange={(e) => { if (window.confirm(`Change role of ${u.email} to ${e.target.value}?`)) runUserAction(() => updateAdminUser(u._id, { role: e.target.value })); }} className="rounded border border-slate-200 px-1 py-1 text-xs">
+                                    <option value="student">Student</option>
+                                    <option value="admin">Admin</option>
+                                  </select>
+                                  {u.role !== 'admin' && (
+                                    <button className="rounded bg-amber-100 px-2 py-1 text-amber-700" onClick={() => runUserAction(() => toggleAdminUserBan(u._id))}>{u.isActive ? 'Ban' : 'Unban'}</button>
+                                  )}
+                                  {u._id !== currentUserId && (
+                                    <button className="rounded bg-rose-100 px-2 py-1 text-rose-700" onClick={() => { if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) runUserAction(() => deleteAdminUser(u._id)); }}>Delete</button>
+                                  )}
+                                </div>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -301,11 +355,6 @@ const Admin: React.FC = () => {
                 {/* ── PAYMENTS ── */}
                 {activeSection === 'payments' && (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm"><span className="text-slate-500">Total Campaigns</span><div className="text-xl font-bold">{notifications.length}</div></div>
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm"><span className="text-slate-500">Scheduled</span><div className="text-xl font-bold">{notifications.filter((n) => n.status === 'scheduled').length}</div></div>
-                      <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm"><span className="text-slate-500">Sent</span><div className="text-xl font-bold">{notifications.filter((n) => n.status === 'sent').length}</div></div>
-                    </div>
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Transactions</p><p className="text-xl font-bold">{transactions.length}</p></div>
                       <div className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-xs text-slate-500">Revenue</p><p className="text-xl font-bold">₹{transactions.filter((t) => t.status === 'completed').reduce((a, b) => a + Number(b.amount || 0), 0)}</p></div>
@@ -355,8 +404,9 @@ const Admin: React.FC = () => {
                       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!settings.maintenanceMode} onChange={(e) => setSettings({ ...settings, maintenanceMode: e.target.checked })} />Maintenance Mode</label>
                     </div>
                     <div>
+                      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!settings.bannerEnabled} onChange={(e) => setSettings({ ...settings, bannerEnabled: e.target.checked })} />Show announcement banner</label>
                       <label className="text-sm text-slate-600">Announcement Banner</label>
-                      <input value={settings.announcementText || ''} onChange={(e) => setSettings({ ...settings, announcementText: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                      <input value={settings.announcementBanner || ''} onChange={(e) => setSettings({ ...settings, announcementBanner: e.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <select value={settings.announcementType || 'info'} onChange={(e) => setSettings({ ...settings, announcementType: e.target.value })} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
@@ -448,7 +498,7 @@ const Admin: React.FC = () => {
                       <input type="date" className="rounded border border-slate-200 px-2 py-1 text-sm" value={auditFilter.dateFrom} onChange={(e) => setAuditFilter({ ...auditFilter, dateFrom: e.target.value })} />
                       <input type="date" className="rounded border border-slate-200 px-2 py-1 text-sm" value={auditFilter.dateTo} onChange={(e) => setAuditFilter({ ...auditFilter, dateTo: e.target.value })} />
                       <button className="rounded bg-slate-900 px-3 py-1 text-sm text-white" onClick={async () => setAuditLogs(await getAdminAuditLogs(auditFilter))}>Filter</button>
-                      <a href={getAdminAuditLogsExportUrl()} target="_blank" rel="noreferrer" className="rounded bg-emerald-600 px-3 py-1 text-sm text-white">Export CSV</a>
+                      <button onClick={downloadAuditCsv} className="rounded bg-emerald-600 px-3 py-1 text-sm text-white">Export CSV</button>
                     </div>
                     <table className="w-full min-w-[900px] text-sm">
                       <thead>
@@ -476,11 +526,30 @@ const Admin: React.FC = () => {
                   </div>
                 )}
 
-                {/* ── OTHER SECTIONS (scaffold) ── */}
-                {!['upload', 'dashboard', 'users', 'notes', 'payments', 'settings', 'notifications', 'audit'].includes(activeSection) && (
-                  <div className="rounded-xl border border-slate-200 bg-white p-8 text-slate-600">
-                    <h3 className="text-lg font-semibold text-slate-900 mb-2">{sections.find((s) => s.key === activeSection)?.label}</h3>
-                    <p>This section is scaffolded and ready for endpoint wiring as per your full specification.</p>
+                {/* ── USER DETAIL MODAL ── */}
+                {userDetail && (
+                  <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/40 p-4">
+                    <div className="w-full max-w-xl rounded-xl bg-white p-5 max-h-[90vh] overflow-y-auto">
+                      <h3 className="text-lg font-bold mb-3">User Details</h3>
+                      <div className="space-y-1 text-sm text-slate-700">
+                        <p><b>Email:</b> {userDetail.email}</p>
+                        <p><b>Name:</b> {userDetail.name || '-'}</p>
+                        <p><b>Role:</b> {userDetail.role}</p>
+                        <p><b>Status:</b> {userDetail.isActive ? 'Active' : 'Banned'}</p>
+                        <p><b>Joined:</b> {new Date(userDetail.createdAt).toLocaleString()}</p>
+                        <p><b>College:</b> {userDetail.profile?.college || '-'}</p>
+                        <p><b>Course:</b> {userDetail.profile?.course || '-'} (semester {userDetail.profile?.semester || '-'})</p>
+                      </div>
+                      <h4 className="mt-4 mb-2 font-semibold">Purchases ({(userDetail.purchases || []).length})</h4>
+                      <ul className="space-y-1 text-sm text-slate-600">
+                        {(userDetail.purchases || []).map((p: any) => (
+                          <li key={p._id}>{p.itemId?.title || '(deleted item)'} - ₹{p.amount}</li>
+                        ))}
+                      </ul>
+                      <div className="mt-4 flex justify-end">
+                        <button className="rounded border px-3 py-2 text-sm" onClick={() => setUserDetail(null)}>Close</button>
+                      </div>
+                    </div>
                   </div>
                 )}
 

@@ -5,7 +5,7 @@ export interface LoginCredentials {
   password: string;
 }
 
-export interface RegisterCredentials {
+export interface SignupCredentials {
   name?: string;
   email: string;
   password: string;
@@ -38,17 +38,24 @@ export interface AuthResponse {
 }
 
 class AuthService {
-  async register(credentials: RegisterCredentials): Promise<AuthResponse> {
-    const response = await api.post('/auth/register', credentials);
+  // Signup is email-verified: sendOtp mails a 6-digit code, verifyOtp creates the account and signs in.
+  async sendOtp(credentials: SignupCredentials): Promise<{ success: boolean; message: string }> {
+    const response = await api.post('/otp/send', credentials);
+    return response.data;
+  }
+
+  async resendOtp(email: string): Promise<{ success: boolean; message: string }> {
+    const response = await api.post('/otp/resend', { email });
+    return response.data;
+  }
+
+  async verifyOtp(email: string, otp: string): Promise<AuthResponse> {
+    const response = await api.post('/otp/verify', { email, otp });
     if (response.data.success && response.data.token) {
       localStorage.setItem('token', response.data.token);
       localStorage.setItem('user', JSON.stringify(response.data.user));
     }
     return response.data;
-  }
-
-  async registerUser(credentials: RegisterCredentials): Promise<AuthResponse> {
-    return this.register(credentials);
   }
 
   async login(credentials: LoginCredentials): Promise<AuthResponse> {
@@ -60,9 +67,6 @@ class AuthService {
     return response.data;
   }
 
-  async loginUser(credentials: LoginCredentials): Promise<AuthResponse> {
-    return this.login(credentials);
-  }
 
   async logout(): Promise<void> {
     try {
@@ -178,10 +182,10 @@ const authService = new AuthService();
 export default authService;
 
 // ALL EXPORTS
-export const register = (credentials: RegisterCredentials) => authService.register(credentials);
-export const registerUser = (credentials: RegisterCredentials) => authService.registerUser(credentials);
+export const sendOtp = (credentials: SignupCredentials) => authService.sendOtp(credentials);
+export const resendOtp = (email: string) => authService.resendOtp(email);
+export const verifyOtp = (email: string, otp: string) => authService.verifyOtp(email, otp);
 export const login = (credentials: LoginCredentials) => authService.login(credentials);
-export const loginUser = (credentials: LoginCredentials) => authService.loginUser(credentials);
 export const logout = () => authService.logout();
 export const logoutUser = () => authService.logoutUser();
 export const getCurrentUser = () => authService.getCurrentUser();

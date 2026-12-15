@@ -148,7 +148,7 @@ const About: React.FC = () => {
                   Students today face a trust gap. Reliable, exam-focused notes are scattered, buried in forums, or locked behind misleading paywalls. The result is frustration and wasted time.
                 </p>
                 <p className="text-lg text-secondary/70 leading-relaxed">
-                  SelfWinner was built to close that gap. We connect genuine effort with tangible value, ensuring that learning rewards both the reader and the creator. We aren't just another file host; we are a curated environment where academic integrity meets accessibility.
+                  SelfWinner was built to close that gap. We connect genuine effort with tangible value, ensuring that learning rewards both the reader and the author. We aren't just another file host; we are a curated environment where academic integrity meets accessibility.
                 </p>
               </div>
               <div className="flex items-center gap-4 pt-4">
@@ -198,7 +198,7 @@ const About: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
               {[
                 { icon: 'hourglass_empty', title: 'Respect for Time', desc: 'We respect your time and money. Resources are vetted to ensure real academic value, not filler.' },
-                { icon: 'shield_lock', title: 'Creator Protection', desc: 'Your intellectual property is safe here. We ensure creators get the credit and protection they deserve.' },
+                { icon: 'shield_lock', title: 'Author Protection', desc: 'Your intellectual property is safe here. We make sure authors get the credit and protection they deserve.' },
                 { icon: 'visibility', title: 'Total Transparency', desc: 'No hidden downloads or misleading access. What you see is exactly what you get.' },
                 { icon: 'gavel', title: 'Clear Rules', desc: 'Clear rules, clear pricing, clear usage. We operate with clarity so you never have to guess.' },
                 { icon: 'school', title: 'Education First', desc: 'Education first, shortcuts never. We facilitate learning, not cheating. Authentic growth is priority.' },

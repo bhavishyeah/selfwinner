@@ -40,9 +40,6 @@ class PaymentService {
     return this.createOrder(itemType, itemId);
   }
 
-  async startPayment(itemType: 'note' | 'bundle', itemId: string): Promise<PaymentOrder> {
-    return this.createOrder(itemType, itemId);
-  }
 
   async verifyPayment(
     orderId: string,
@@ -68,16 +65,6 @@ class PaymentService {
     }
   }
 
-  async confirmPayment(
-    orderId: string,
-    paymentId: string,
-    signature: string,
-    itemType: string,
-    itemId: string,
-    amount: number
-  ): Promise<Purchase> {
-    return this.verifyPayment(orderId, paymentId, signature, itemType, itemId, amount);
-  }
 
   async getUserPurchases(): Promise<Purchase[]> {
     try {
@@ -110,14 +97,7 @@ class PaymentService {
     return this.checkAccess(itemType, itemId);
   }
 
-  async checkPaymentStatus(orderId: string): Promise<any> {
-    console.warn('checkPaymentStatus not fully implemented');
-    return { status: 'unknown' };
-  }
 
-  async getPaymentStatus(orderId: string): Promise<any> {
-    return this.checkPaymentStatus(orderId);
-  }
 
 async validateCoupon(couponCode: string): Promise<{ code: string; discountPercent: number }> {
       const normalized = couponCode.trim().toUpperCase();
@@ -137,12 +117,8 @@ export const validateCoupon = (couponCode: string) =>
   paymentService.validateCoupon(couponCode);
 export const initiatePayment = (itemType: 'note' | 'bundle', itemId: string) => 
   paymentService.initiatePayment(itemType, itemId);
-export const startPayment = (itemType: 'note' | 'bundle', itemId: string) => 
-  paymentService.startPayment(itemType, itemId);
 export const verifyPayment = (orderId: string, paymentId: string, signature: string, itemType: string, itemId: string, amount: number) => 
   paymentService.verifyPayment(orderId, paymentId, signature, itemType, itemId, amount);
-export const confirmPayment = (orderId: string, paymentId: string, signature: string, itemType: string, itemId: string, amount: number) => 
-  paymentService.confirmPayment(orderId, paymentId, signature, itemType, itemId, amount);
 export const getUserPurchases = () => paymentService.getUserPurchases();
 export const getPurchases = () => paymentService.getPurchases();
 export const getMyPurchases = () => paymentService.getMyPurchases();
@@ -150,7 +126,3 @@ export const checkAccess = (itemType: 'note' | 'bundle', itemId: string) =>
   paymentService.checkAccess(itemType, itemId);
 export const hasAccess = (itemType: 'note' | 'bundle', itemId: string) => 
   paymentService.hasAccess(itemType, itemId);
-export const checkPaymentStatus = (orderId: string) => 
-  paymentService.checkPaymentStatus(orderId);
-export const getPaymentStatus = (orderId: string) => 
-  paymentService.getPaymentStatus(orderId);

@@ -1,3 +1,4 @@
+import AnnouncementBanner from './AnnouncementBanner';
 import { Outlet, useNavigate } from 'react-router-dom';
 import Header from './Header';
 import Footer from './Footer';
@@ -19,6 +20,7 @@ const Layout: React.FC<LayoutProps> = ({ user, onAuthChange }) => {
 
   return (
     <div className="min-h-screen flex flex-col">
+      <AnnouncementBanner />
       <Header user={user} onLogout={handleLogout} />
       
       <main className="flex-1">

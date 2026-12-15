@@ -20,6 +20,7 @@ import ProfileSetup from './pages/ProfileSetup';
 import Notes from './pages/Notes';
 import Bundles from './pages/Bundles';
 import SecurePDFViewer from './pages/SecurePDFViewer';
+import NotFound from './pages/NotFound';
 
 // Wrapper component to conditionally show Layout
 function AppRoutes() {
@@ -106,7 +107,7 @@ function AppRoutes() {
         All these pages will have Navbar & Footer
       */}
       <Route path="/" element={<Layout user={user} onAuthChange={checkAuth} />}>
-        <Route index element={<Home />} />
+        <Route index element={<Home user={user} />} />
         <Route path="how-it-works" element={<HowItWorks />} />
         <Route path="offers" element={<Offers />} />
         <Route path="faq" element={<FAQ />} />
@@ -125,7 +126,7 @@ function AppRoutes() {
         <Route 
           path="profile-setup" 
           element={
-            isAuthenticated ? <ProfileSetup /> : <Navigate to="/auth" replace />
+            isAuthenticated && user ? <ProfileSetup user={user} setUser={setUser} /> : <Navigate to="/auth" replace />
           } 
         />
         <Route 
@@ -144,11 +145,11 @@ function AppRoutes() {
         <Route 
           path="admin" 
           element={
-            isAuthenticated && isAdmin && user ? <Admin user={user} /> : <Navigate to="/" replace />
+            isAuthenticated && isAdmin && user ? <Admin /> : <Navigate to="/" replace />
           } 
         />
         
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>
   );

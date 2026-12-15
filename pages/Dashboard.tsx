@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { User, Purchase, Note } from '../types';
+import { User, Purchase } from '../types';
 import { getPurchases } from '../services/paymentService';
-import { getNotes } from '../services/notesService';
-import { updateUserProfile } from '../services/authService';
+import { getUserProfile, updateUserProfile } from '../services/authService';
 import { useNavigate } from 'react-router-dom';
 
 interface DashboardProps {
@@ -10,45 +9,84 @@ interface DashboardProps {
     setUser: (u: User) => void;
 }
 
+interface LibraryNote {
+    id: string;
+    title: string;
+    subject?: string;
+}
+
 const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
     const navigate = useNavigate();
     const [purchases, setPurchases] = useState<Purchase[]>([]);
-    const [allNotes, setAllNotes] = useState<Note[]>([]);
     const [editMode, setEditMode] = useState(false);
-    
-    // Form state
+    const [saveError, setSaveError] = useState('');
+    const stored: any = user.profile || {};
+
+    // Form state (hobbies are edited as comma separated text and sent as an array)
     const [profile, setProfile] = useState({
-        college: user.profile?.college || '',
-        course: user.profile?.course || '',
-        semester: user.profile?.semester || '',
-        hobbies: user.profile?.hobbies || '',
-        language: user.profile?.language || '',
-        gender: user.profile?.gender || 'Male',
-        personality: user.profile?.personality || ''
+        college: stored.college || '',
+        course: stored.course || '',
+        semester: stored.semester || '',
+        hobbies: Array.isArray(stored.hobbies) ? stored.hobbies.join(', ') : '',
+        language: stored.language || 'English',
+        gender: stored.gender || '',
+        personality: stored.personality || ''
     });
 
     useEffect(() => {
         const load = async () => {
-            const p = await getPurchases(user.id);
-            setPurchases(p);
-            const n = await getNotes();
-            setAllNotes(n);
+            const [p, saved] = await Promise.all([getPurchases(), getUserProfile()]);
+            setPurchases(p as unknown as Purchase[]);
+            if (saved) {
+                setProfile({
+                    college: saved.college || '',
+                    course: saved.course || '',
+                    semester: saved.semester || '',
+                    hobbies: Array.isArray(saved.hobbies) ? saved.hobbies.join(', ') : '',
+                    language: saved.language || 'English',
+                    gender: saved.gender || '',
+                    personality: saved.personality || ''
+                });
+                setUser({ ...user, profile: saved as any });
+            }
         };
         load();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user.id]);
 
     const handleSaveProfile = async (e: React.FormEvent) => {
         e.preventDefault();
-        await updateUserProfile(user.id, profile);
-        setUser({ ...user, profile });
-        setEditMode(false);
+        setSaveError('');
+        try {
+            const saved = await updateUserProfile({
+                college: profile.college,
+                course: profile.course,
+                semester: profile.semester,
+                hobbies: profile.hobbies.split(',').map(h => h.trim()).filter(Boolean),
+                language: profile.language || undefined,
+                gender: profile.gender ? profile.gender.toLowerCase() : undefined,
+                personality: profile.personality || undefined
+            });
+            if (saved) setUser({ ...user, profile: saved as any });
+            setEditMode(false);
+        } catch {
+            setSaveError('Failed to save profile. Please try again.');
+        }
     };
 
-    const purchasedNotes = purchases
-        .filter(p => p.itemType === 'NOTE')
-        .map(p => allNotes.find(n => n.id === p.itemId))
-        .filter(Boolean) as Note[];
-
+    // Notes the user owns: direct note purchases plus the notes inside purchased bundles (no duplicates)
+    const purchasedNotes: LibraryNote[] = [];
+    const seen = new Set<string>();
+    const addNote = (n: any) => {
+        const id = n && (n.id || n._id);
+        if (!id || seen.has(id)) return;
+        seen.add(id);
+        purchasedNotes.push({ id, title: n.title, subject: n.subject });
+    };
+    purchases.forEach(p => {
+        if (p.itemType === 'note') addNote(p.itemId);
+        else if (p.itemType === 'bundle') (p.itemId?.notes || []).forEach(addNote);
+    });
     return (
         <div className="max-w-7xl mx-auto px-4 py-12">
             <h1 className="text-3xl font-bold text-gray-900 mb-8">Student Dashboard</h1>
@@ -90,6 +128,7 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
                                     <label className="block text-xs font-bold text-gray-500 uppercase mb-1">Hobbies</label>
                                     <input type="text" className="w-full border-gray-200 rounded-lg p-2.5 text-sm bg-gray-50 focus:bg-white focus:ring-2 focus:ring-primary focus:outline-none" value={profile.hobbies} onChange={e => setProfile({...profile, hobbies: e.target.value})} />
                                 </div>
+                                {saveError && <p className="text-sm text-rose-600">{saveError}</p>}
                                 <button type="submit" className="w-full bg-primary text-white py-2.5 rounded-lg text-sm font-bold hover:bg-primary-dark transition-colors mt-2">Save Profile</button>
                             </form>
                         ) : (
@@ -104,9 +143,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
                                     </div>
                                 </div>
                                 <div className="border-t border-gray-100 pt-6 space-y-4 text-sm">
-                                    <div className="flex justify-between items-center"><span className="text-gray-500">College</span> <span className="font-semibold text-gray-900">{user.profile?.college || 'Not set'}</span></div>
-                                    <div className="flex justify-between items-center"><span className="text-gray-500">Course</span> <span className="font-semibold text-gray-900">{user.profile?.course || 'Not set'}</span></div>
-                                    <div className="flex justify-between items-center"><span className="text-gray-500">Semester</span> <span className="font-semibold text-gray-900">{user.profile?.semester || '-'}</span></div>
+                                    <div className="flex justify-between items-center"><span className="text-gray-500">College</span> <span className="font-semibold text-gray-900">{profile.college || 'Not set'}</span></div>
+                                    <div className="flex justify-between items-center"><span className="text-gray-500">Course</span> <span className="font-semibold text-gray-900">{profile.course || 'Not set'}</span></div>
+                                    <div className="flex justify-between items-center"><span className="text-gray-500">Semester</span> <span className="font-semibold text-gray-900">{profile.semester || '-'}</span></div>
                                 </div>
                             </div>
                         )}
@@ -142,10 +181,10 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
                                             </div>
                                         </div>
                                         <button 
-                                            onClick={() => navigate(`/note/${note.id}`)}
+                                            onClick={() => navigate(`/notes/${note.id}`)}
                                             className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary-dark shadow-sm shadow-blue-500/20"
                                         >
-                                            Read
+                                            Open
                                         </button>
                                     </div>
                                 ))}

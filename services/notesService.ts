@@ -1,4 +1,4 @@
-import api from './api';
+import api, { API_ORIGIN } from './api';
 
 export interface Note {
   _id: string;
@@ -53,9 +53,10 @@ export interface NoteFilters {
 }
 
 class NotesService {
-  async getNotes(filters?: NoteFilters): Promise<Note[]> {
+  async getNotes(filters?: NoteFilters, page?: number, limit?: number): Promise<Note[]> {
     try {
-      const response = await api.get('/notes', { params: filters });
+      const params = { ...filters, ...(page !== undefined ? { page } : {}), ...(limit !== undefined ? { limit } : {}) };
+      const response = await api.get('/notes', { params });
       return response.data.notes || [];
     } catch (error) {
       console.error('Get notes error:', error);
@@ -73,9 +74,6 @@ class NotesService {
     }
   }
 
-  async getNoteById(id: string): Promise<Note | null> {
-    return this.getNote(id);
-  }
 
   async createNote(formData: FormData): Promise<Note | null> {
     try {
@@ -176,9 +174,12 @@ class NotesService {
     }
   }
 
-  getNotePDFUrl(id: string): string {
-    const token = localStorage.getItem('token');
-    return `${import.meta.env.VITE_API_URL}/api/viewer/note/${id}?token=${token}`;
+  // Asks the backend for a 60 s viewer token (login JWT in the header), then builds the stream URL.
+  // A 401 here means the session expired; the api interceptor handles the redirect.
+  async getNotePDFUrl(id: string): Promise<string> {
+    const response = await api.post(`/viewer/${id}/token`);
+    const token = response.data.token;
+    return `${API_ORIGIN}/api/viewer/note/${id}?token=${encodeURIComponent(token)}`;
   }
 
   async getAccessibleNotes(): Promise<Note[]> {
@@ -189,11 +190,6 @@ class NotesService {
       console.error('Get accessible notes error:', error);
       return [];
     }
-  }
-
-  async bulkImportNotes(formData: FormData): Promise<any> {
-    console.warn('Bulk import not implemented yet');
-    throw new Error('Bulk import feature not available');
   }
 
   async searchNotes(query: string): Promise<Note[]> {
@@ -209,9 +205,8 @@ const notesService = new NotesService();
 export default notesService;
 
 // ALL EXPORTS - Every possible variation
-export const getNotes = (filters?: NoteFilters) => notesService.getNotes(filters);
+export const getNotes = (filters?: NoteFilters, page?: number, limit?: number) => notesService.getNotes(filters, page, limit);
 export const getNote = (id: string) => notesService.getNote(id);
-export const getNoteById = (id: string) => notesService.getNoteById(id);
 export const createNote = (formData: FormData) => notesService.createNote(formData);
 export const uploadNote = (formData: FormData) => notesService.uploadNote(formData);
 export const updateNote = (id: string, data: Partial<Note>) => notesService.updateNote(id, data);
@@ -225,6 +220,5 @@ export const updateBundle = (id: string, data: Partial<Bundle>) => notesService.
 export const deleteBundle = (id: string) => notesService.deleteBundle(id);
 export const getAccessibleNotes = () => notesService.getAccessibleNotes();
 export const getNotePDFUrl = (id: string) => notesService.getNotePDFUrl(id);
-export const bulkImportNotes = (formData: FormData) => notesService.bulkImportNotes(formData);
 export const searchNotes = (query: string) => notesService.searchNotes(query);
 export const filterNotes = (filters: NoteFilters) => notesService.filterNotes(filters);

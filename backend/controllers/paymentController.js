@@ -1,32 +1,27 @@
-const Razorpay = require('razorpay');
 const crypto = require('crypto');
-const Purchase = require('../models/purchaseModel');
-const Note = require('../models/noteModel');
-const Bundle = require('../models/bundleModel');
-const { getCouponDiscount } = require('../config/couponCodes');
-// Validate keys on startup
-if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
-  throw new Error('❌ Razorpay keys missing from environment variables!');
-}
+const razorpay = require('../config/razorpay');
+const purchaseRepo = require('../repositories/purchaseRepo');
+const noteRepo = require('../repositories/noteRepo');
+const bundleRepo = require('../repositories/bundleRepo');
+const couponRepo = require('../repositories/couponRepo');
+const { applyCoupon, CouponInputError } = require('../utils/coupon');
+const { respondDbError } = require('../utils/dbErrors');
+const entitlement = require('../utils/entitlement');
 
-// Initialize Razorpay
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET
-});
+const sendError = (res, error, fallback) => {
+  if (error instanceof CouponInputError) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+  if (respondDbError(res, error)) return;
+  return res.status(500).json({ success: false, message: fallback });
+};
 
-console.log('✅ Razorpay initialized with key:', process.env.RAZORPAY_KEY_ID?.substring(0, 15));
-
-// Create payment order
+// Create payment order. The order is also stored as a pending purchase, so verifyPayment can
+// take item, user and amount from the server instead of the request.
 exports.createOrder = async (req, res) => {
   try {
-    console.log('📥 Create order request:', req.body);
     const { itemType, itemId, couponCode } = req.body;
-        const userId = req.user.id;
-
-    console.log('User ID:', userId);
-    console.log('Item Type:', itemType);
-    console.log('Item ID:', itemId);
+    const userId = req.user.id;
 
     if (!itemType || !itemId) {
       return res.status(400).json({
@@ -36,29 +31,30 @@ exports.createOrder = async (req, res) => {
     }
 
     let item;
-    let itemTitle;
-    let amount;
-
     if (itemType === 'note') {
-      item = await Note.findById(itemId);
+      item = await noteRepo.findById(itemId);
       if (!item) {
         return res.status(404).json({ success: false, message: 'Note not found' });
       }
-      itemTitle = item.title;
-      amount = item.price;
     } else if (itemType === 'bundle') {
-      item = await Bundle.findById(itemId);
+      item = await bundleRepo.findById(itemId);
       if (!item) {
         return res.status(404).json({ success: false, message: 'Bundle not found' });
       }
-      itemTitle = item.title;
-      amount = item.price;
     } else {
       return res.status(400).json({
         success: false,
         message: 'Invalid item type. Must be "note" or "bundle"'
       });
     }
+
+    // Inactive items look missing to everyone except admins.
+    if (!entitlement.isVisibleTo(req.user, item)) {
+      return res.status(404).json({ success: false, message: itemType === 'note' ? 'Note not found' : 'Bundle not found' });
+    }
+
+    const itemTitle = item.title;
+    const amount = item.price;
 
     if (!amount || amount <= 0) {
       return res.status(400).json({
@@ -67,32 +63,31 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-const discountPercent = getCouponDiscount(couponCode);
-    const discountedAmount = discountPercent > 0
-      ? amount * (1 - discountPercent / 100)
-      : amount;
+    if (await entitlement.hasItemAccess(req.user, itemType, item.id)) {
+      return res.status(409).json({ success: false, message: 'You already own this item' });
+    }
 
-    const amountInPaise = Math.round(discountedAmount * 100);   
-     console.log('💰 Amount in paise:', amountInPaise);
+    const coupon = await applyCoupon({ couponCode, price: amount, userId, itemType, itemId: item.id });
+    const originalInPaise = Math.round(amount * 100);
 
-
-    const options = {
-      amount: amountInPaise,
+    const order = await razorpay.orders.create({
+      amount: coupon.amountInPaise,
       currency: 'INR',
       receipt: `rcpt_${Date.now()}`,
-      notes: {
-        userId,
-        itemType,
-        itemId,
-         itemTitle,
-        couponCode: couponCode ? couponCode.trim().toUpperCase() : '',
-        discountPercent
-      }
-    };
+      notes: { userId, itemType, itemId: item.id, itemTitle, couponCode: coupon.code, discountPercent: coupon.percent }
+    });
 
-    console.log('📤 Creating Razorpay order...');
-    const order = await razorpay.orders.create(options);
-    console.log('✅ Razorpay order created:', order.id);
+    await purchaseRepo.createPending({
+      userId,
+      itemType,
+      itemId: item.id,
+      itemTitle,
+      orderId: order.id,
+      amountInPaise: order.amount,
+      originalInPaise,
+      couponCode: coupon.code,
+      discountPercent: coupon.percent
+    });
 
     res.status(200).json({
       success: true,
@@ -103,139 +98,147 @@ const discountPercent = getCouponDiscount(couponCode);
         itemType,
         itemId,
         itemTitle,
-        couponCode: couponCode ? couponCode.trim().toUpperCase() : '',
-        discountPercent,
+        couponCode: coupon.code,
+        discountPercent: coupon.percent,
         originalAmount: amount,
-        finalAmount: discountedAmount
+        finalAmount: coupon.discountedAmount
       }
     });
   } catch (error) {
-    console.error('❌ Create order error:', error);
+    console.error('Create order error:', error && error.message);
+    if (error instanceof CouponInputError) return sendError(res, error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: error.message || 'Failed to create payment order',
-      error: error.error || error.toString()
+      message: 'Failed to create payment order'
     });
   }
 };
-
+// Coupon preview. Never creates a Razorpay order.
 exports.validateCoupon = async (req, res) => {
   try {
-    const { couponCode } = req.body;
-    const normalized = (couponCode || '').trim().toUpperCase();
-    const discountPercent = getCouponDiscount(normalized);
-
-    if (!normalized) {
+    const { couponCode, itemType, itemId } = req.body || {};
+    if (couponCode === undefined || couponCode === null || (typeof couponCode === 'string' && !couponCode.trim())) {
       return res.status(400).json({ success: false, message: 'Coupon code is required' });
     }
+    const coupon = await applyCoupon({ couponCode, price: 0, userId: req.user.id, itemType, itemId });
 
-    if (!discountPercent) {
+    if (!coupon.percent) {
       return res.status(404).json({ success: false, message: 'Invalid coupon code' });
     }
 
     return res.status(200).json({
       success: true,
       coupon: {
-        code: normalized,
-        discountPercent
+        code: coupon.code,
+        discountPercent: coupon.percent
       }
     });
   } catch (error) {
-    return res.status(500).json({ success: false, message: 'Failed to validate coupon' });
+    return sendError(res, error, 'Failed to validate coupon');
   }
 };
 
+// Signature check on equal-length buffers, in constant time.
+const signatureMatches = (orderId, paymentId, signature) => {
+  const expected = crypto
+    .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  const received = Buffer.from(String(signature), 'utf8');
+  const wanted = Buffer.from(expected, 'utf8');
+  return received.length === wanted.length && crypto.timingSafeEqual(received, wanted);
+};
+
+// Records the coupon use inside the verify transaction. A rule that fails now (expired since the
+// order was created, used up meanwhile) does not undo a payment the user already made.
+const redeemCoupon = async (tx, { purchaseId, userId, couponCode }) => {
+  const result = await couponRepo.redeem({ code: couponCode, userId, purchaseId }, tx);
+  if (!result.redeemed) {
+    console.warn(`Coupon ${couponCode} not redeemed for purchase ${purchaseId}: ${result.reason}`);
+  }
+};
 
 // Verify payment
 exports.verifyPayment = async (req, res) => {
   try {
-    console.log('📥 Verify payment request:', req.body);
-    const { orderId, paymentId, signature, itemType, itemId, amount } = req.body;
+    const { orderId, paymentId, signature } = req.body;
     const userId = req.user.id;
 
-    if (!orderId || !paymentId || !signature) {
+    if (!orderId || !paymentId || !signature || [orderId, paymentId, signature].some((v) => typeof v !== 'string')) {
       return res.status(400).json({
         success: false,
         message: 'Missing payment details'
       });
     }
 
-    // Verify signature — NO fallback key
-    const text = orderId + '|' + paymentId;
-    const generatedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-      .update(text)
-      .digest('hex');
-
-    console.log('🔐 Signature verification:');
-    console.log('Received:', signature);
-    console.log('Generated:', generatedSignature);
-
-    if (generatedSignature !== signature) {
-      console.log('❌ Invalid signature');
+    if (!signatureMatches(orderId, paymentId, signature)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid payment signature'
       });
     }
 
-    console.log('✅ Signature verified');
+    // The order is the server's record. Another user's order is a 404.
+    const order = await purchaseRepo.findOrderForUser(userId, orderId);
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
 
-    // Check if purchase already exists
-    const existingPurchase = await Purchase.findOne({ userId, orderId });
-    if (existingPurchase) {
-      console.log('⚠️ Purchase already exists:', existingPurchase._id);
+    // Item and amount in the body are never used. When the client sends them they must agree
+    // with the stored order, otherwise nothing is recorded.
+    const { itemType, itemId, amount } = req.body;
+    const storedItemId = order.note_id || order.bundle_id;
+    if (
+      (itemType !== undefined && itemType !== order.item_type) ||
+      (itemId !== undefined && String(itemId) !== storedItemId) ||
+      (amount !== undefined && Number(amount) !== order.amount_paise)
+    ) {
+      return res.status(400).json({ success: false, message: 'Payment does not match the order' });
+    }
+
+    if (order.status === 'pending') {
+      // Network call first, so no row lock is held while waiting for Razorpay.
+      const payment = await razorpay.payments.fetch(paymentId);
+      const paid = payment && payment.order_id === orderId && Number(payment.amount) === order.amount_paise &&
+        (payment.status === 'captured' || payment.status === 'authorized');
+      if (!paid) {
+        return res.status(400).json({ success: false, message: 'Payment does not match the order' });
+      }
+    }
+
+    const result = await purchaseRepo.completePending({ userId, orderId, paymentId, signature, onRedeem: redeemCoupon });
+    if (result.notFound) return res.status(404).json({ success: false, message: 'Order not found' });
+    if (result.conflict) return res.status(409).json({ success: false, message: 'Order cannot be paid' });
+    if (result.replay) {
       return res.status(200).json({
         success: true,
         message: 'Purchase already recorded',
-        purchase: existingPurchase
+        purchase: result.purchase
       });
-    }
-
-    // Create purchase record
-    const purchase = await Purchase.create({
-      userId,
-      itemType,
-      itemId,
-      amount: amount / 100,
-      paymentId,
-      orderId,
-      signature,
-      status: 'completed'
-    });
-
-    console.log('✅ Purchase created:', purchase._id);
-
-    // Update item purchase count
-    if (itemType === 'note') {
-      await Note.findByIdAndUpdate(itemId, { $inc: { purchases: 1 } });
-    } else if (itemType === 'bundle') {
-      await Bundle.findByIdAndUpdate(itemId, { $inc: { purchases: 1 } });
     }
 
     res.status(200).json({
       success: true,
       message: 'Payment verified successfully',
-      purchase
+      purchase: result.purchase
     });
   } catch (error) {
-    console.error('❌ Verify payment error:', error);
+    console.error('Verify payment error:', error && error.message);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: error.message || 'Payment verification failed'
+      message: 'Payment verification failed'
     });
   }
 };
-
 // Get user purchases
 exports.getUserPurchases = async (req, res) => {
   try {
     const userId = req.user.id;
     console.log('📥 Get purchases for user:', userId);
 
-    const purchases = await Purchase.find({ userId })
-      .populate('itemId')
-      .sort({ createdAt: -1 });
+    const purchases = await purchaseRepo.listCompletedWithNotes(userId);
 
     console.log('✅ Found purchases:', purchases.length);
 
@@ -245,6 +248,7 @@ exports.getUserPurchases = async (req, res) => {
     });
   } catch (error) {
     console.error('❌ Get purchases error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
       message: 'Failed to get purchases'
@@ -262,47 +266,28 @@ exports.checkAccess = async (req, res) => {
 
     let item;
     if (itemType === 'note') {
-      item = await Note.findById(itemId);
-      if (item && item.price === 0) {
-        return res.status(200).json({ success: true, hasAccess: true });
-      }
+      item = await noteRepo.findById(itemId);
     } else if (itemType === 'bundle') {
-      item = await Bundle.findById(itemId);
-      if (item && item.price === 0) {
-        return res.status(200).json({ success: true, hasAccess: true });
-      }
+      item = await bundleRepo.findById(itemId);
     }
 
-    let purchase = await Purchase.findOne({      userId,
-      itemType,
-      itemId,
-      status: 'completed'
-    });
- if (!purchase && itemType === 'note') {
-      const bundlePurchases = await Purchase.find({
-        userId,
-        itemType: 'bundle',
-        status: 'completed'
-      }).select('itemId');
-
-      if (bundlePurchases.length > 0) {
-        const bundleIds = bundlePurchases.map((p) => p.itemId);
-        const bundled = await Bundle.exists({
-          _id: { $in: bundleIds },
-          noteIds: itemId
-        });
-        if (bundled) purchase = { _id: 'bundle-access' };
-      }
+    // Inactive items look missing to everyone except admins.
+    if (item && !entitlement.isVisibleTo(req.user, item)) {
+      return res.status(404).json({ success: false, message: 'Item not found' });
     }
 
-    console.log('Purchase found:', !!purchase);
+    // Free items, direct purchases and purchased bundles are all decided by one function.
+    const hasAccess = await entitlement.hasItemAccess(req.user, itemType, itemId);
+
+    console.log('Purchase found:', hasAccess);
 
     res.status(200).json({
       success: true,
-      hasAccess: !!purchase
+      hasAccess
     });
   } catch (error) {
     console.error('❌ Check access error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
       message: 'Failed to check access'

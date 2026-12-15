@@ -1,29 +1,29 @@
-const cloudinary = require('cloudinary').v2;
-const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const multer = require('multer');
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-  timeout: 120000 // 2 minutes
-});
+const MAX_PDF_BYTES = 50 * 1024 * 1024;
 
-const storage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'selfwinner/notes',
-    resource_type: 'raw', // required for PDFs
-    allowed_formats: ['pdf'],
-  },
-});
-
+// The PDF stays in memory; the controller sends it to private Supabase Storage.
 const upload = multer({
-  storage,
-  limits: { fileSize: 50 * 1024 * 1024 }
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_PDF_BYTES, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype !== 'application/pdf') return cb(new Error('Only PDF files are allowed'));
+    cb(null, true);
+  }
 });
 
-const uploadSingle = upload.single('pdf');
+const uploadPdf = upload.single('pdf');
+
+// multer, then the %PDF- signature check (the client-supplied MIME type alone is not trusted).
+const uploadSingle = (req, res, next) => {
+  uploadPdf(req, res, (err) => {
+    if (err) return next(err);
+    if (req.file && req.file.buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
+      return next(new Error('Only PDF files are allowed'));
+    }
+    next();
+  });
+};
 
 const handleUploadError = (err, req, res, next) => {
   if (err instanceof multer.MulterError) {

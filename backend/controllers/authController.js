@@ -1,81 +1,7 @@
-const User = require('../models/userModel');
-const jwt = require('jsonwebtoken');
-
-const getJwtSecret = () => {
-  if (process.env.JWT_SECRET) {
-    return process.env.JWT_SECRET;
-  }
-
-  if (process.env.NODE_ENV !== 'production') {
-    console.warn('⚠️ JWT_SECRET is missing. Using temporary development secret.');
-    return 'selfwinner_dev_jwt_secret_change_me';
-  }
-
-  throw new Error('JWT_SECRET is not configured');
-};
-
-// Generate JWT Token
-const generateToken = (userId) => {
-return jwt.sign({ userId }, getJwtSecret(), {
-      expiresIn: '7d'
-  });
-};
-
-// @desc    Register new user
-// @route   POST /api/auth/register
-// @access  Public
-exports.register = async (req, res) => {
-  try {
-    const { email, password, name } = req.body;
-
-    // Validation
-    if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: 'Please provide email and password'
-      });
-    }
-
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(400).json({
-        success: false,
-        message: 'User already exists with this email'
-      });
-    }
-
-    // Create user
-    const user = await User.create({
-      email,
-      password,
-      sname: name || email.split('@')[0],
-      role: 'student' // Default role
-    });
-
-    // Generate token
-    const token = generateToken(user._id);
-
-    res.status(201).json({
-      success: true,
-      message: 'Registration successful',
-      token,
-      user: {
-        id: user._id,
-        email: user.email,
-        role: user.role
-      }
-    });
-  } catch (error) {
-    console.error('Register error:', error);
-    res.status(500).json({
-      success: false,
-      message: error.message || 'Error registering user',
-            error: error.message
-    });
-  }
-};
-
+const userRepo = require('../repositories/userRepo');
+const { comparePassword } = require('../utils/password');
+const { generateToken } = require('../utils/token');
+const { respondDbError } = require('../utils/dbErrors');
 // @desc    Login user
 // @route   POST /api/auth/login
 // @access  Public
@@ -92,7 +18,7 @@ exports.login = async (req, res) => {
     }
 
     // Find user (include password for comparison)
-    const user = await User.findOne({ email }).select('+password');
+    const user = await userRepo.findForLogin(email);
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -109,7 +35,7 @@ exports.login = async (req, res) => {
     }
 
     // Compare password
-    const isPasswordCorrect = await user.comparePassword(password);
+    const isPasswordCorrect = await comparePassword(password, user.passwordHash);
     if (!isPasswordCorrect) {
       return res.status(401).json({
         success: false,
@@ -118,24 +44,24 @@ exports.login = async (req, res) => {
     }
 
     // Generate token
-    const token = generateToken(user._id);
+    const token = generateToken(user.id, user.tokenVersion);
 
     res.status(200).json({
       success: true,
       message: 'Login successful',
       token,
       user: {
-        id: user._id,
+        id: user.id,
         email: user.email,
         role: user.role
       }
     });
   } catch (error) {
     console.error('Login error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Error during login',
-      error: error.message
+      message: 'Error during login'
     });
   }
 };
@@ -145,7 +71,7 @@ exports.login = async (req, res) => {
 // @access  Private
 exports.getMe = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id);
+    const user = await userRepo.findMe(req.user.id);
     
     if (!user) {
       return res.status(404).json({
@@ -157,19 +83,21 @@ exports.getMe = async (req, res) => {
     res.status(200).json({
       success: true,
       user: {
-        id: user._id,
+        id: user.id,
         email: user.email,
+        name: user.name,
         role: user.role,
         isActive: user.isActive,
-        createdAt: user.createdAt
+        createdAt: user.createdAt,
+        profile: user.profile
       }
     });
   } catch (error) {
     console.error('Get me error:', error);
+    if (respondDbError(res, error)) return;
     res.status(500).json({
       success: false,
-      message: 'Server error',
-      error: error.message
+      message: 'Server error'
     });
   }
 };
@@ -190,8 +118,7 @@ exports.logout = async (req, res) => {
     console.error('Logout error:', error);
     res.status(500).json({
       success: false,
-      message: 'Server error during logout',
-      error: error.message
+      message: 'Server error during logout'
     });
   }
 };
