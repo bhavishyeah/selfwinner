@@ -36,10 +36,12 @@ exports.submitContact = async (req, res) => {
     await contactRepo.create({ name, college, email, phone, message, ip: req.ip });
 
     // Optional notification to the team inbox. The message is already saved, so a mail failure is only logged.
-    if (process.env.EMAIL_USER) {
+    // With Resend there is no EMAIL_USER, so the inbox falls back to EMAIL_REPLY_TO.
+    const notifyTo = process.env.CONTACT_NOTIFY_EMAIL || process.env.EMAIL_REPLY_TO || process.env.EMAIL_USER;
+    if (notifyTo) {
       try {
         await sendMail(
-          process.env.CONTACT_NOTIFY_EMAIL || process.env.EMAIL_USER,
+          notifyTo,
           `New contact message from ${name}`.slice(0, 200),
           `<p><b>Name:</b> ${escapeHtml(name)}</p><p><b>Email:</b> ${escapeHtml(email)}</p>` +
             `<p><b>College:</b> ${escapeHtml(college || '-')}</p><p><b>Phone:</b> ${escapeHtml(phone || '-')}</p>` +

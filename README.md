@@ -71,15 +71,13 @@ Root directory `backend`. Required names are checked at startup by `backend/conf
 | `RAZORPAY_KEY_ID` | yes | Public | |
 | `RAZORPAY_KEY_SECRET` | yes | Secret | |
 | `GOOGLE_CLIENT_ID` | yes | Public | Same client as `VITE_GOOGLE_CLIENT_ID` |
-| `EMAIL_HOST` | yes | Public | |
-| `EMAIL_PORT` | yes | Public | |
-| `EMAIL_SECURE` | yes | Public | |
-| `EMAIL_USER` | yes | Secret | |
-| `EMAIL_PASSWORD` | yes | Secret | |
+| `RESEND_API_KEY` | yes on Railway | Secret | Sends mail over HTTPS. Railway Free, Trial and Hobby block SMTP, so set this there |
+| `EMAIL_FROM` | yes | Public | For example `SelfWinner <no-reply@selfwinner.com>`; the domain must be verified in Resend |
+| `EMAIL_REPLY_TO` | no | Public | Where replies go, for example `solo.bhavishya@gmail.com` |
+| `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASSWORD` | only without `RESEND_API_KEY` | `EMAIL_USER` and `EMAIL_PASSWORD` Secret, rest Public | SMTP fallback for local development or a Pro plan |
 | `FRONTEND_URL` | yes | Public | Vercel production URL. Comma-separated for previews or a custom domain. CORS allows only these origins |
 | `NODE_ENV` | yes | Public | `production` |
-| `EMAIL_FROM`, `EMAIL_REPLY_TO` | no | Public | Mail headers |
-| `CONTACT_NOTIFY_EMAIL` | no | Public | Defaults to `EMAIL_USER` |
+| `CONTACT_NOTIFY_EMAIL` | no | Public | Defaults to `EMAIL_REPLY_TO`, then `EMAIL_USER` |
 | `EMAIL_IMAGE_BASE_URL` | no | Public | Defaults to `FRONTEND_URL` |
 | `PORT` | provided | Public | Set by Railway. The server listens on it (falls back to 5000 locally) |
 

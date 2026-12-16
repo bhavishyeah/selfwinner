@@ -11,19 +11,18 @@ const REQUIRED = [
   'RAZORPAY_KEY_ID',
   'RAZORPAY_KEY_SECRET',
   'GOOGLE_CLIENT_ID',
-  'EMAIL_HOST',
-  'EMAIL_PORT',
-  'EMAIL_SECURE',
-  'EMAIL_USER',
-  'EMAIL_PASSWORD',
+  'EMAIL_FROM',
   'FRONTEND_URL'
 ];
+// Needed only when RESEND_API_KEY is not set (SMTP fallback).
+const SMTP_REQUIRED = ['EMAIL_HOST', 'EMAIL_PORT', 'EMAIL_SECURE', 'EMAIL_USER', 'EMAIL_PASSWORD'];
 // Names that must never be exposed to the browser bundle.
-const SECRET_NAME = /SECRET|SERVICE_ROLE|PASSWORD|DATABASE/i;
-const SECRET_VARS = ['SUPABASE_SERVICE_ROLE_KEY', 'JWT_SECRET', 'RAZORPAY_KEY_SECRET', 'EMAIL_PASSWORD'];
+const SECRET_NAME = /SECRET|SERVICE_ROLE|PASSWORD|DATABASE|API_KEY/i;
+const SECRET_VARS = ['SUPABASE_SERVICE_ROLE_KEY', 'JWT_SECRET', 'RAZORPAY_KEY_SECRET', 'EMAIL_PASSWORD', 'RESEND_API_KEY'];
 const isBlank = (value) => value === undefined || value === null || String(value).trim() === '';
 const validateEnv = (env = process.env) => {
-  const missing = REQUIRED.filter((name) => isBlank(env[name]));
+  const required = isBlank(env.RESEND_API_KEY) ? [...REQUIRED, ...SMTP_REQUIRED] : REQUIRED;
+  const missing = required.filter((name) => isBlank(env[name]));
   const invalid = [];
   if (!isBlank(env.SUPABASE_URL)) {
     let url = null;
@@ -51,4 +50,4 @@ const validateEnv = (env = process.env) => {
   invalid.forEach((message) => lines.push(`Invalid: ${message}`));
   throw new Error(`Invalid server configuration.\n${lines.join('\n')}`);
 };
-module.exports = { validateEnv, REQUIRED };
+module.exports = { validateEnv, REQUIRED, SMTP_REQUIRED };
