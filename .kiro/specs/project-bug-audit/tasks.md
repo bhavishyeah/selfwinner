@@ -261,8 +261,11 @@ Order of work follows the design: Group 0 (credential cleanup), Group M (Supabas
   - Ensure all tests pass (task 3 and task 4 suites, the Supabase verification suite, both builds), ask the user if questions arise.
   - Confirm the final report lists the user-only actions still outstanding (optional Railway MongoDB and unused Atlas cleanup, `.env` moves, Supabase project creation, Pro upgrade before production, proxy depth, the decision on importing Cloudinary PDFs, deletion of the Cloudinary originals, optional history scrub)
 
-- [ ] 7. Configure Vercel and Railway deployment and environment variables
+- [x] 7. Configure Vercel and Railway deployment and environment variables
   - Repo side done; user steps listed in README
+  - **Status (2026-12, confirmed by the owner): deployed and verified live.** Backend on Railway, frontend on Vercel, custom domain selfwinner.com connected. Google login, email OTP signup (through the Resend HTTPS API, because Railway Hobby blocks SMTP), PDF upload, viewer and a live Razorpay payment all work.
+  - **Closed by the owner:** live Razorpay keys and test payment; final end-to-end test on the live domain; secrets rotated; uptime monitoring; real notes and content uploaded.
+  - **Still open, not part of this spec's code work:** (a) upgrade the production Supabase project from Free to Pro (it paused twice on Free); (b) clean up old accounts (Railway MongoDB service and volume, unused Atlas users, Cloudinary account, the dev Supabase project once the dev tests are no longer run); (c) confirm the Railway logs show real client IPs (the `trust proxy` setting); (d) renew the Railway plan before it ends; (e) optional git-history scrub of the old Railway database password (needs explicit approval); (f) the Creator role (1.6, 1.7) is not built and needs its own spec.
   - **Railway (backend):**
     - **Prerequisite [USER ACTION]:** the Railway plan is expired. Before this task, the user needs a working paid Railway plan or trial credit, otherwise the backend cannot be deployed. Backend hosting stays on Railway and the frontend on Vercel
     - Set the service root directory to `backend`, build with `npm ci`, start with `npm start` (`node server.js`), health check on a lightweight route (for example `GET /api/health`, add it if missing)
