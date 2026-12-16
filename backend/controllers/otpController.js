@@ -174,7 +174,7 @@ exports.sendOTP = async (req, res) => {
     }
 
     try {
-      await sendEmailViaAPI(email, '?? Verify Your SelfWinner Account', getOTPEmailTemplate(otp, email));
+      await sendEmailViaAPI(email, '\u{1F510} Verify Your SelfWinner Account', getOTPEmailTemplate(otp, email));
       res.status(200).json({ success: true, message: SENT_MESSAGE });
     } catch (emailError) {
       console.error('OTP email failed:', emailError.message);
@@ -271,7 +271,7 @@ exports.resendOTP = async (req, res) => {
     }
 
     try {
-      await sendEmailViaAPI(email, '?? Your New Verification Code', getOTPEmailTemplate(otp, email));
+      await sendEmailViaAPI(email, '\u{1F510} Your New Verification Code', getOTPEmailTemplate(otp, email));
       res.status(200).json({ success: true, message: 'New OTP sent!' });
     } catch (emailError) {
       console.error('OTP email failed:', emailError.message);
