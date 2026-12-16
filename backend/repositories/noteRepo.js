@@ -164,6 +164,19 @@ const recordView = ({ userId, noteId, ip }, client) =>
     await tx.query('update notes set views = views + 1 where id = $1', [noteId]);
     return { first: true };
   });
+// Distinct notes a user opened in the last `minutes` and whether `noteId` is one of them
+// (uses view_logs_user_viewed_idx).
+const countDistinctRecentViews = async (userId, noteId, minutes, client) => {
+  if (!isUuid(userId)) return { distinct: 0, alreadyOpened: false };
+  const { rows } = await run(client)(
+    `select count(distinct note_id)::int as distinct_notes,
+            coalesce(bool_or(note_id::text = $2), false) as already_opened
+       from view_logs
+      where user_id = $1 and viewed_at > now() - ($3::int * interval '1 minute')`,
+    [userId, String(noteId), minutes]
+  );
+  return { distinct: rows[0].distinct_notes, alreadyOpened: rows[0].already_opened };
+};
 // Deletes a note in one transaction. Stale pending orders for it are marked failed first (a pending
 // purchase must reference exactly one item). Bundles that contain the note block the delete.
 // Returns { status: 'deleted', pdfPath } | { status: 'not_found' } | { status: 'in_bundles', bundles }.
@@ -240,6 +253,7 @@ module.exports = {
   findAdminById,
   incrementViews,
   recordView,
+  countDistinctRecentViews,
   deleteWithCleanup,
   create,
   update,

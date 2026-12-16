@@ -4,12 +4,13 @@
 // The test suites hammer these routes, so they are skipped when NODE_ENV is 'test' unless
 // RATE_LIMIT_IN_TEST=1 (the limiter unit test sets it).
 // The client IP is only accurate behind Railway once `trust proxy` is set (task 5.11).
-const { rateLimit } = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
-const make = ({ windowMs, limit, message }) =>
+const make = ({ windowMs, limit, message, keyGenerator }) =>
   rateLimit({
     windowMs,
     limit,
+    ...(keyGenerator ? { keyGenerator } : {}),
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     skip: () => process.env.NODE_ENV === 'test' && process.env.RATE_LIMIT_IN_TEST !== '1',
@@ -25,5 +26,24 @@ const couponLimiter = make({ windowMs: 15 * MINUTE, limit: 60, message: tooMany 
 const createOrderLimiter = make({ windowMs: 15 * MINUTE, limit: 30, message: tooMany });
 const googleLimiter = make({ windowMs: 15 * MINUTE, limit: 60, message: tooMany });
 const contactLimiter = make({ windowMs: 60 * MINUTE, limit: 5, message: tooMany });
+// Viewer: the token route runs after `protect`, so it is keyed per user; the PDF stream is keyed per
+// IP and kept generous because a campus NAT shares one address.
+const viewerTokenLimiter = make({
+  windowMs: 15 * MINUTE,
+  limit: 60,
+  message: tooMany,
+  keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
+});
+const viewerStreamLimiter = make({ windowMs: 15 * MINUTE, limit: 300, message: tooMany });
 
-module.exports = { make, loginLimiter, otpLimiter, couponLimiter, createOrderLimiter, googleLimiter, contactLimiter };
+module.exports = {
+  make,
+  loginLimiter,
+  otpLimiter,
+  couponLimiter,
+  createOrderLimiter,
+  googleLimiter,
+  contactLimiter,
+  viewerTokenLimiter,
+  viewerStreamLimiter
+};

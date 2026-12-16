@@ -3,6 +3,25 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getNote, getBundles, getNotePDFUrl } from '../services/notesService';
 import { checkAccess } from '../services/paymentService';
 import authService from '../services/authService';
+import { jwtDecode } from 'jwt-decode';
+import { computeRenderGeometry } from '../services/pdfRenderGeometry';
+import ViewerWatermark from '../components/ViewerWatermark';
+
+const TAMPER_MESSAGE = 'This viewer was closed because the page was modified.';
+
+// Short per-session label for the second watermark: the first 8 characters of the viewer token id.
+const sessionIdFromUrl = (url: string): string => {
+  try {
+    const token = new URL(url).searchParams.get('token');
+    const jti = token ? (jwtDecode(token) as any).jti : '';
+    if (typeof jti === 'string' && jti) return jti.replace(/-/g, '').slice(0, 8);
+  } catch (e) {
+    // fall through to a random id
+  }
+  const bytes = new Uint8Array(4);
+  (globalThis.crypto || (window as any).crypto).getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+};
 
 const SecurePDFViewer: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -18,11 +37,20 @@ const SecurePDFViewer: React.FC = () => {
   const [rotation, setRotation] = useState(0);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState('');
+  const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
+  const [sessionId, setSessionId] = useState('');
   const retriesRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const pdfDocRef = useRef<any>(null);
+  const loadingTaskRef = useRef<any>(null);
   const renderTaskRef = useRef<any>(null);
+  const renderSeqRef = useRef(0);
+  const retryTimerRef = useRef<any>(null);
+  const unmountedRef = useRef(false);
+  const renderedRef = useRef(false);
+  const printingRef = useRef(false);
 
   const user = authService.getStoredUser();
   const token = authService.getToken();
@@ -34,16 +62,108 @@ const SecurePDFViewer: React.FC = () => {
     return cleanupSecurity;
   }, [id]);
 
+  // Release pdf.js (render task, loading task, document) and any pending retry on unmount.
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      clearTimeout(retryTimerRef.current);
+      releasePdf();
+    };
+  }, []);
+
+  const releasePdf = () => {
+    renderSeqRef.current += 1;
+    try {
+      renderTaskRef.current?.cancel();
+    } catch (e) {
+      // already finished
+    }
+    renderTaskRef.current = null;
+    try {
+      loadingTaskRef.current?.destroy();
+    } catch (e) {
+      // already destroyed
+    }
+    try {
+      pdfDocRef.current?.destroy();
+    } catch (e) {
+      // already destroyed
+    }
+    loadingTaskRef.current = null;
+    pdfDocRef.current = null;
+  };
+
+  // Re-render sharply after browser zoom or a move between screens changes devicePixelRatio.
+  useEffect(() => {
+    let timer: any;
+    const onResize = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setDpr(window.devicePixelRatio || 1), 200);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  // The canvas draws the page; this effect draws it again whenever page, zoom, rotation or pixel ratio change.
+  useEffect(() => {
+    if (totalPages > 0 && !error) renderPage(currentPage);
+  }, [totalPages, currentPage, scale, rotation, dpr, loading, error]);
+
+  // Tamper check: the second watermark and the canvas must stay in the page and visible.
+  useEffect(() => {
+    if (totalPages === 0 || error) return;
+    const check = () => {
+      if (!renderedRef.current || printingRef.current) return;
+      const overlay = overlayRef.current;
+      const canvas = canvasRef.current;
+      let ok = Boolean(overlay && canvas && overlay.isConnected && canvas.isConnected);
+      if (ok && overlay && canvas) {
+        const style = window.getComputedStyle(overlay);
+        const o = overlay.getBoundingClientRect();
+        const c = canvas.getBoundingClientRect();
+        ok =
+          style.display !== 'none' &&
+          style.visibility === 'visible' &&
+          parseFloat(style.opacity || '1') >= 0.9 &&
+          o.width >= c.width * 0.9 &&
+          o.height >= c.height * 0.9;
+      }
+      if (!ok) {
+        releasePdf();
+        const canvasEl = canvasRef.current;
+        if (canvasEl) {
+          canvasEl.getContext('2d')?.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        }
+        setError(TAMPER_MESSAGE);
+      }
+    };
+    const interval = setInterval(check, 1000);
+    const observer = new MutationObserver(check);
+    if (containerRef.current) {
+      observer.observe(containerRef.current, { childList: true, subtree: true, attributes: true });
+    }
+    return () => {
+      clearInterval(interval);
+      observer.disconnect();
+    };
+  }, [totalPages, error]);
+
   const setupMaximumSecurity = () => {
     const blockAll = (e: any) => {
       const key = e.key?.toLowerCase();
       const isF12 = e.key === 'F12';
       const isDevTools = e.ctrlKey && e.shiftKey && (key === 'i' || key === 'j' || key === 'c');
-      const isViewSource = e.ctrlKey && key === 'u';
-      const isSave = e.ctrlKey && key === 's';
-      const isPrint = e.ctrlKey && key === 'p';
+      const mod = e.ctrlKey || e.metaKey;
+      const isMacDevTools = e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c');
+      const isViewSource = mod && key === 'u';
+      const isSave = mod && key === 's';
+      const isPrint = mod && key === 'p';
 
-      if (isF12 || isDevTools || isViewSource || isSave || isPrint) {
+      if (isF12 || isDevTools || isMacDevTools || isViewSource || isSave || isPrint) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -66,10 +186,48 @@ const SecurePDFViewer: React.FC = () => {
     document.addEventListener('contextmenu', blockRightClick, true);
     window.addEventListener('contextmenu', blockRightClick, true);
     
+    // Drag and selection start are blocked (the viewer is already non-selectable); form fields are exempt.
+    const blockDrag = (e: any) => {
+      e.preventDefault();
+    };
+    const blockSelect = (e: any) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      e.preventDefault();
+    };
+    document.addEventListener('dragstart', blockDrag, true);
+    document.addEventListener('selectstart', blockSelect, true);
+
+    // Printing (including "Save as PDF") gives a blank page while the viewer is open.
+    const printStyle = document.createElement('style');
+    printStyle.id = 'sw-viewer-print';
+    printStyle.textContent = '@media print { html, body { display: none !important; } }';
+    document.head.appendChild(printStyle);
+    const beforePrint = () => {
+      printingRef.current = true;
+      if (canvasRef.current) canvasRef.current.style.visibility = 'hidden';
+    };
+    const afterPrint = () => {
+      printingRef.current = false;
+      if (canvasRef.current) canvasRef.current.style.visibility = '';
+    };
+    window.addEventListener('beforeprint', beforePrint);
+    window.addEventListener('afterprint', afterPrint);
+
+    // Remember the body selection styles so leaving the viewer restores them for the rest of the app.
+    const prevUserSelect = document.body.style.userSelect;
+    const prevWebkitUserSelect = document.body.style.webkitUserSelect;
     document.body.style.userSelect = 'none';
     document.body.style.webkitUserSelect = 'none';
 
     (window as any).__cleanup = () => {
+      document.removeEventListener('dragstart', blockDrag, true);
+      document.removeEventListener('selectstart', blockSelect, true);
+      window.removeEventListener('beforeprint', beforePrint);
+      window.removeEventListener('afterprint', afterPrint);
+      printStyle.remove();
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.webkitUserSelect = prevWebkitUserSelect;
       document.removeEventListener('keydown', blockAll, true);
       document.removeEventListener('keyup', blockAll, true);
       window.removeEventListener('keydown', blockAll, true);
@@ -138,25 +296,41 @@ let access = await checkAccess('note', id);
 
   const loadPDF = async () => {
     setError('');
+    releasePdf();
+    renderedRef.current = false;
     try {
       const pdfjsLib = await waitForPdfJs();
+      if (unmountedRef.current) return;
       pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
       // A fresh 60 s viewer token for every attempt.
       const url = await getNotePDFUrl(id as string);
+      if (unmountedRef.current) return;
       setPdfUrl(url);
-      const pdf = await pdfjsLib.getDocument(url).promise;
+      setSessionId(sessionIdFromUrl(url));
+      const task = pdfjsLib.getDocument({ url, isEvalSupported: false });
+      loadingTaskRef.current = task;
+      const pdf = await task.promise;
+      if (unmountedRef.current) {
+        task.destroy();
+        return;
+      }
       pdfDocRef.current = pdf;
+      setCurrentPage(1);
       setTotalPages(pdf.numPages);
-      renderPage(1);
     } catch (err: any) {
+      if (unmountedRef.current) return;
       const status = err?.response?.status ?? err?.status;
       if (status === 401 || err?.name === 'UnexpectedResponseException' && err?.status === 401) {
         setError('Your session expired. Please sign in again.');
         return;
       }
+      if (status === 429) {
+        setError('Too many documents opened. Please try again later.');
+        return;
+      }
       if (retriesRef.current < 3) {
         retriesRef.current += 1;
-        setTimeout(loadPDF, 1000 * retriesRef.current);
+        retryTimerRef.current = setTimeout(loadPDF, 1000 * retriesRef.current);
         return;
       }
       setError('Could not load this PDF. Please try again later.');
@@ -164,24 +338,36 @@ let access = await checkAccess('note', id);
   };
 
   const renderPage = async (pageNum: number) => {
-    if (!pdfDocRef.current || !canvasRef.current || rendering) return;
+    if (!pdfDocRef.current || !canvasRef.current) return;
 
-    // Cancel any ongoing render
+    // The newest request wins: cancel any ongoing render and ignore stale results.
+    const seq = ++renderSeqRef.current;
     if (renderTaskRef.current) {
       renderTaskRef.current.cancel();
+      renderTaskRef.current = null;
     }
 
     setRendering(true);
 
     try {
       const page = await pdfDocRef.current.getPage(pageNum);
+      if (seq !== renderSeqRef.current || !canvasRef.current) return;
       const canvas = canvasRef.current;
       const context = canvas.getContext('2d');
+      if (!context) return;
 
-      const viewport = page.getViewport({ scale, rotation });
-      
-      canvas.height = viewport.height;
-      canvas.width = viewport.width;
+      // CSS size is unchanged (zoom x page size); the canvas bitmap is that size times the pixel ratio.
+      const cssViewport = page.getViewport({ scale, rotation });
+      const geo = computeRenderGeometry({
+        cssWidth: cssViewport.width,
+        cssHeight: cssViewport.height,
+        dpr: window.devicePixelRatio || 1
+      });
+      const viewport = page.getViewport({ scale: scale * geo.outputScale, rotation });
+
+      canvas.width = geo.canvasWidth;
+      canvas.height = geo.canvasHeight;
+      canvas.style.width = `${cssViewport.width}px`;
 
       context.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -190,12 +376,15 @@ let access = await checkAccess('note', id);
         viewport: viewport
       };
       
-      renderTaskRef.current = page.render(renderContext);
-      await renderTaskRef.current.promise;
+      const task = page.render(renderContext);
+      renderTaskRef.current = task;
+      await task.promise;
+      if (seq !== renderSeqRef.current) return;
       renderTaskRef.current = null;
       
-      // Draw watermark
+      // Draw watermark (same look in CSS pixels; the transform maps it onto the sharper bitmap)
       context.save();
+      context.setTransform(geo.outputScale, 0, 0, geo.outputScale, 0, 0);
       context.globalAlpha = 0.1;
       context.font = 'bold 18px Arial';
       context.fillStyle = '#000000';
@@ -204,39 +393,37 @@ let access = await checkAccess('note', id);
       const text = `${user?.email} • ${new Date().toLocaleString()}`;
       const textWidth = context.measureText(text).width;
       
-      for (let y = -canvas.height; y < canvas.height * 2; y += 180) {
-        for (let x = -canvas.width; x < canvas.width * 2; x += textWidth + 80) {
+      for (let y = -cssViewport.height; y < cssViewport.height * 2; y += 180) {
+        for (let x = -cssViewport.width; x < cssViewport.width * 2; x += textWidth + 80) {
           context.fillText(text, x, y);
         }
       }
       context.restore();
+      renderedRef.current = true;
+      if (typeof page.cleanup === 'function') page.cleanup();
     } catch (error: any) {
       if (error.name !== 'RenderingCancelledException') {
         console.error('Render error:', error);
       }
     } finally {
-      setRendering(false);
+      if (seq === renderSeqRef.current) setRendering(false);
     }
   };
 
   const changePage = (newPage: number) => {
     if (newPage >= 1 && newPage <= totalPages && newPage !== currentPage) {
       setCurrentPage(newPage);
-      renderPage(newPage);
     }
   };
 
   const changeScale = (newScale: number) => {
     const clampedScale = Math.max(0.5, Math.min(3.0, newScale));
     setScale(clampedScale);
-    setTimeout(() => renderPage(currentPage), 0);
   };
 
   const changeRotation = (newRotation: number) => {
     setRotation(newRotation % 360);
-    setTimeout(() => renderPage(currentPage), 0);
   };
-
   const fitToWidth = () => {
     if (containerRef.current && pdfDocRef.current) {
       const containerWidth = containerRef.current.clientWidth - 40;
@@ -404,15 +591,18 @@ let access = await checkAccess('note', id);
         ref={containerRef}
         className="flex-1 overflow-auto bg-[#525659] flex items-start justify-center p-4"
       >
-        <canvas 
-          ref={canvasRef} 
-          className="shadow-2xl bg-white max-w-full h-auto"
-          style={{ 
-            userSelect: 'none',
-            imageRendering: 'high-quality' as any
-          }}
-          onContextMenu={(e) => e.preventDefault()}
-        />
+        <div className="relative max-w-full min-w-0" style={{ lineHeight: 0 }}>
+          <canvas 
+            ref={canvasRef} 
+            className="shadow-2xl bg-white max-w-full h-auto"
+            style={{ 
+              userSelect: 'none'
+            }}
+            draggable={false}
+            onContextMenu={(e) => e.preventDefault()}
+          />
+          <ViewerWatermark ref={overlayRef} email={user?.email || ''} sessionId={sessionId} />
+        </div>
       </div>
 
       {/* Status Bar */}

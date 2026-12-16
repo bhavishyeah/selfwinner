@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const noteRepo = require('../repositories/noteRepo');
 const userRepo = require('../repositories/userRepo');
@@ -8,6 +9,13 @@ const { getJwtSecret } = require('../utils/jwt');
 
 const VIEWER_AUDIENCE = 'pdf-view';
 const VIEWER_TOKEN_TTL_SECONDS = 60;
+const DISTINCT_WINDOW_MINUTES = 60;
+
+// Max distinct notes one non-admin account may open per hour (env override, default 20).
+const maxDistinctNotes = () => {
+  const n = Number.parseInt(process.env.VIEWER_MAX_DISTINCT_NOTES_PER_HOUR, 10);
+  return Number.isInteger(n) && n > 0 ? n : 20;
+};
 
 // Issue a 60 s viewer token for one note. The caller is logged in (protect); the token is bound to
 // the user and note and cannot be used as a login token (aud 'pdf-view').
@@ -20,10 +28,21 @@ exports.createViewerToken = async (req, res) => {
     if (!(await entitlement.hasAccess(req.user, note))) {
       return res.status(403).json({ success: false, message: 'Access denied. Purchase required.' });
     }
+    if (req.user.role !== 'admin') {
+      const { distinct, alreadyOpened } = await noteRepo.countDistinctRecentViews(req.user.id, note.id, DISTINCT_WINDOW_MINUTES);
+      if (!alreadyOpened && distinct >= maxDistinctNotes()) {
+        console.warn(`viewer_token_limited user=${req.user.id} note=${note.id} ip=${req.ip}`);
+        return res.status(429).json({ success: false, message: 'Too many documents opened. Please try again later.' });
+      }
+    }
+    const jti = crypto.randomUUID();
     const token = jwt.sign({ userId: req.user.id, noteId: note.id }, getJwtSecret(), {
       audience: VIEWER_AUDIENCE,
-      expiresIn: VIEWER_TOKEN_TTL_SECONDS
+      expiresIn: VIEWER_TOKEN_TTL_SECONDS,
+      jwtid: jti
     });
+    console.log(`viewer_token_issued user=${req.user.id} note=${note.id} jti=${jti} ip=${req.ip}`);
+    res.set('Cache-Control', 'no-store');
     res.status(200).json({ success: true, token, expiresIn: VIEWER_TOKEN_TTL_SECONDS });
   } catch (error) {
     console.error('Viewer token error:', error.message);
@@ -33,17 +52,18 @@ exports.createViewerToken = async (req, res) => {
 };
 
 // Resolves the caller: the Authorization header (login JWT) when present, otherwise ?token= which
-// must be a viewer token for this note. Returns the user id or null.
+// must be a viewer token for this note. Returns { userId, jti } or null.
 const callerId = (req, noteId) => {
   const header = req.headers.authorization;
   try {
     if (header && header.startsWith('Bearer')) {
-      return jwt.verify(header.split(' ')[1], getJwtSecret()).userId || null;
+      const userId = jwt.verify(header.split(' ')[1], getJwtSecret()).userId;
+      return userId ? { userId, jti: null } : null;
     }
     const token = req.query.token;
     if (typeof token !== 'string' || !token) return null;
     const decoded = jwt.verify(token, getJwtSecret(), { audience: VIEWER_AUDIENCE });
-    return decoded.noteId === noteId ? decoded.userId : null;
+    return decoded.noteId === noteId && decoded.userId ? { userId: decoded.userId, jti: decoded.jti || null } : null;
   } catch (error) {
     return null;
   }
@@ -54,8 +74,12 @@ exports.viewNote = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const userId = callerId(req, id);
+    const caller = callerId(req, id);
+    const userId = caller && caller.userId;
+    const jti = caller ? caller.jti : null;
+    const denied = (reason) => console.warn(`viewer_pdf_denied reason=${reason} user=${userId || '-'} note=${id} jti=${jti || '-'} ip=${req.ip}`);
     if (!userId) {
+      denied('invalid_token');
       return res.status(401).json({
         success: false,
         message: 'Not authorized, invalid or expired token'
@@ -65,6 +89,7 @@ exports.viewNote = async (req, res) => {
     // The user must still exist and be active.
     const user = await userRepo.findById(userId);
     if (!user || !user.isActive) {
+      denied('inactive_user');
       return res.status(401).json({
         success: false,
         message: 'Not authorized, invalid or expired token'
@@ -73,6 +98,7 @@ exports.viewNote = async (req, res) => {
 
     const note = await noteRepo.findById(id);
     if (!note || !entitlement.isVisibleTo(user, note)) {
+      denied('not_found');
       return res.status(404).json({
         success: false,
         message: 'Note not found'
@@ -80,6 +106,7 @@ exports.viewNote = async (req, res) => {
     }
 
     if (!(await entitlement.hasAccess(user, note))) {
+      denied('forbidden');
       return res.status(403).json({
         success: false,
         message: 'Access denied. Purchase required.'
@@ -111,10 +138,16 @@ exports.viewNote = async (req, res) => {
       throw storageError;
     }
 
+    console.log(`viewer_pdf_served user=${user.id} note=${note.id} jti=${jti || '-'} ip=${req.ip}`);
     res.status(200);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, noarchive');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
     pdfStream.on('error', (streamError) => {
       console.error('View note stream error:', streamError.message);
       res.destroy(streamError);
