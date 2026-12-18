@@ -174,7 +174,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                     {/* Desktop Content */}
                     <div className="reveal opacity-0 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white border border-primary/20 text-xs font-bold text-secondary/70 mb-8 shadow-sm">
                         <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-                        Now supporting 50+ Top Universities
+                        Quality-checked study notes for students
                     </div>
                     
                     <h1 className="reveal delay-100 opacity-0 text-7xl font-heading leading-tight mb-6 text-secondary drop-shadow-sm">
@@ -231,7 +231,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                     <div className="z-10 relative">
                         <div className="reveal inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-primary/20 text-[10px] font-bold text-secondary/70 mb-6 shadow-sm">
                             <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>
-                            50+ Universities Supported
+                            Quality-checked study notes
                         </div>
 
                         <h1 className="reveal text-4xl font-heading leading-tight mb-4 text-secondary">
@@ -375,19 +375,9 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                                     Democratizing<br />Academic Success
                                 </h3>
                                 <p className="text-slate-600 text-base leading-relaxed">
-                                    Every semester, thousands of hours of hard work go unnoticed. We're changing that. By bridging the gap between those who create high-quality study materials and those who need them, we create value for everyone.
+                                    Every semester, countless hours of hard work go unnoticed. We're changing that. By bridging the gap between those who create high-quality study materials and those who need them, we create value for everyone.
                                 </p>
-                                <div className="flex gap-4 mt-4">
-                                    <div className="flex -space-x-3">
-                                        <div className="w-10 h-10 rounded-full border-2 border-white bg-gradient-to-br from-blue-400 to-blue-600"></div>
-                                        <div className="w-10 h-10 rounded-full border-2 border-white bg-gradient-to-br from-purple-400 to-purple-600"></div>
-                                        <div className="w-10 h-10 rounded-full border-2 border-white bg-gradient-to-br from-pink-400 to-pink-600"></div>
-                                    </div>
-                                    <div className="flex flex-col justify-center">
-                                        <span className="text-sm font-bold text-secondary">2,000+ Students</span>
-                                        <span className="text-xs text-slate-500">Joined last month</span>
-                                    </div>
-                                </div>
+                                
                             </div>
 
                             {/* Right: Cards Grid */}

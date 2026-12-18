@@ -33,6 +33,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
       color: 'purple',
       items: [
         { label: 'How It Works', icon: 'fa-question-circle', path: '/how-it-works' },
+        { label: 'Blog', icon: 'fa-pen-nib', path: '/blog' },
         { label: 'FAQs', icon: 'fa-comments', path: '/faq' },
         { label: 'Legal & Trust', icon: 'fa-shield-alt', path: '/legal' }
       ]
@@ -54,6 +55,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
     { label: 'BUNDLES', path: '/bundles' },
     { label: 'OFFERS', path: '/offers' },
     { label: 'HOW IT WORKS', path: '/how-it-works' },
+    { label: 'BLOG', path: '/blog' },
     { label: 'FAQs', path: '/faq' },
     { label: 'LEGAL & TRUST', path: '/legal' },
     { label: 'ABOUT US', path: '/about' },
@@ -345,15 +347,10 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
                     
                     <div className="flex justify-between items-end">
                         <div className="text-gray-400 text-xs sm:text-sm font-medium">
-                            hello@selfwinner.com
+                            support@selfwinner.com
                         </div>
                         
-                        <div className="flex gap-6 text-xl text-gray-400">
-                            <i className="fab fa-instagram hover:text-white transition-colors cursor-pointer"></i>
-                            <i className="fab fa-twitter hover:text-white transition-colors cursor-pointer"></i>
-                            <i className="fab fa-linkedin hover:text-white transition-colors cursor-pointer"></i>
                         </div>
-                    </div>
                 </div>
             </div>
 

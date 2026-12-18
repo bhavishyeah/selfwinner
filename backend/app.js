@@ -67,6 +67,7 @@ const googleAuthRoutes = require('./routes/googleAuthRoutes');
 const otpRoutes = require('./routes/otpRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
 const contactRoutes = require('./routes/contactRoutes');
+const blogRoutes = require('./routes/blogRoutes');
 
 // Rate limits (per IP) on the abuse-prone endpoints, before the routes
 app.use('/api/auth/login', limiters.loginLimiter);
@@ -88,6 +89,7 @@ app.use('/api/viewer', viewerRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/contact', contactRoutes);
+app.use('/api/blog', blogRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -115,6 +117,7 @@ app.get('/', (req, res) => {
       admin: '/api/admin',
       settings: '/api/settings',
       contact: '/api/contact',
+      blog: '/api/blog',
       health: '/api/health'
     }
   });

@@ -15,6 +15,8 @@ const { checkSecurity, API_ROLES } = require('../../db/check-rls.js');
 
 const APP_TABLES = [
   'admin_audit_logs',
+  'blog_media',
+  'blog_posts',
   'bundle_notes',
   'bundles',
   'contact_messages',
@@ -301,6 +303,40 @@ describe('constraints', () => {
     expect(await attempt(db, ins, ['otp@example.com'])).toBe(null);
     expect(await attempt(db, ins, ['otp@example.com'])).toBe('23505');
     expect(await attempt(db, ins, ['OTP2@example.com'])).toBe('23514');
+  });
+
+  it('blog_posts: slug format, status and published_at, tag count, lengths', async () => {
+    const ins = 'insert into blog_posts (slug, title, author_name, status, published_at, tags) values ($1, $2, $3, $4, $5, $6)';
+    const ok = ['first-post', 'First', 'Team', 'draft', null, []];
+    expect(await attempt(db, ins, ok)).toBe(null);
+    expect(await attempt(db, ins, ok)).toBe('23505');
+    for (const slug of ['Upper', 'a_b', '-a', 'a-', 'a--b', '']) {
+      expect(await attempt(db, ins, [slug, 'T', 'Team', 'draft', null, []])).toBe('23514');
+    }
+    expect(await attempt(db, ins, ['a'.repeat(121), 'T', 'Team', 'draft', null, []])).toBe('23514');
+    expect(await attempt(db, ins, ['blank-title', '  ', 'Team', 'draft', null, []])).toBe('23514');
+    expect(await attempt(db, ins, ['pub-no-date', 'T', 'Team', 'published', null, []])).toBe('23514');
+    expect(await attempt(db, ins, ['pub-dated', 'T', 'Team', 'published', new Date(), []])).toBe(null);
+    expect(await attempt(db, ins, ['bad-status', 'T', 'Team', 'archived', null, []])).toBe('23514');
+    expect(await attempt(db, ins, ['six-tags', 'T', 'Team', 'draft', null, ['a', 'b', 'c', 'd', 'e', 'f']])).toBe('23514');
+    expect(await attempt(db, ins, ['five-tags', 'T', 'Team', 'draft', null, ['a', 'b', 'c', 'd', 'e']])).toBe(null);
+    expect(await attempt(db, ins, ['blank-author', 'T', ' ', 'draft', null, []])).toBe('23514');
+  });
+
+  it('blog_media: type and size are limited; deleting media clears the post cover', async () => {
+    const media = 'insert into blog_media (storage_key, content_type, byte_size) values ($1, $2, $3) returning id';
+    expect(await attempt(db, media, ['blog/a.svg', 'image/svg+xml', 10])).toBe('23514');
+    expect(await attempt(db, media, ['blog/b.png', 'image/png', 0])).toBe('23514');
+    expect(await attempt(db, media, ['blog/c.png', 'image/png', 5242881])).toBe('23514');
+    const { rows } = await db.query(media, ['blog/d.png', 'image/png', 5242880]);
+    expect(await attempt(db, media, ['blog/d.png', 'image/png', 5])).toBe('23505');
+    await db.query(
+      "insert into blog_posts (slug, title, author_name, cover_media_id) values ('with-cover', 'T', 'Team', $1)",
+      [rows[0].id]
+    );
+    await db.query('delete from blog_media where id = $1', [rows[0].id]);
+    const post = await db.query("select cover_media_id from blog_posts where slug = 'with-cover'");
+    expect(post.rows[0].cover_media_id).toBe(null);
   });
 
   it('updated_at is refreshed on update', async () => {

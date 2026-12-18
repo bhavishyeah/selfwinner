@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { getNotes } from '../services/notesService';
 import authService from '../services/authService';
-import GoogleAd from '../components/GoogleAd';
 
 const headingFont = { fontFamily: 'Montserrat, sans-serif' };
 
@@ -192,17 +191,6 @@ const Notes: React.FC = () => {
               </div>
             </div>
 
-            {/* ✅ AD 1 — Banner between Filters and Notes Grid */}
-            {!loading && notes.length > 0 && (
-              <div className="w-full rounded-2xl overflow-hidden">
-                <GoogleAd
-                  adSlot="8787206607"
-                  adFormat="auto"
-                  style={{ minHeight: '90px' }}
-                />
-              </div>
-            )}
-
             {/* Notes Grid */}
             {loading ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -223,17 +211,6 @@ const Notes: React.FC = () => {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {notes.map((note, index) => (
                   <React.Fragment key={note._id}>
-
-                    {/* ✅ AD 2 — Full-width banner after every 6th card */}
-                    {index > 0 && index % 6 === 0 && (
-                      <div className="sm:col-span-2 lg:col-span-3">
-                        <GoogleAd
-                          adSlot="8787206607"
-                          adFormat="horizontal"
-                          style={{ minHeight: '90px', borderRadius: '16px', overflow: 'hidden' }}
-                        />
-                      </div>
-                    )}
 
                     {/* ✅ Note Card — key removed from motion.div (already on Fragment) */}
                     <motion.div

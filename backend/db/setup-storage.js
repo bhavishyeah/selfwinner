@@ -16,7 +16,17 @@ const FILE_SIZE_LIMIT = 50 * 1024 * 1024; // 52428800 bytes
 const ALLOWED_MIME_TYPES = ['application/pdf'];
 const BUCKET_OPTIONS = { public: false, fileSizeLimit: FILE_SIZE_LIMIT, allowedMimeTypes: ALLOWED_MIME_TYPES };
 
+// Blog images: private as well, 5 MB, raster images only (no SVG).
+const BLOG_FILE_SIZE_LIMIT = 5 * 1024 * 1024; // 5242880 bytes
+const BLOG_ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const BLOG_BUCKET_OPTIONS = {
+  public: false,
+  fileSizeLimit: BLOG_FILE_SIZE_LIMIT,
+  allowedMimeTypes: BLOG_ALLOWED_MIME_TYPES
+};
+
 const bucketName = () => process.env.SUPABASE_NOTES_BUCKET || 'notes-pdfs';
+const blogBucketName = () => process.env.SUPABASE_BLOG_BUCKET || 'blog-images';
 
 const serviceClient = () => {
   const url = process.env.SUPABASE_URL;
@@ -52,21 +62,22 @@ const retryingFetch = async (input, init = {}) => {
 };
 
 // Returns a list of problems; empty means the bucket matches the rules.
-const verifyBucket = (bucket) => {
+const verifyBucket = (bucket, options = BUCKET_OPTIONS) => {
   const problems = [];
   if (!bucket) return ['bucket does not exist'];
   if (bucket.public !== false) problems.push('bucket is public');
-  if (Number(bucket.file_size_limit) !== FILE_SIZE_LIMIT) {
-    problems.push(`file_size_limit is ${bucket.file_size_limit}, expected ${FILE_SIZE_LIMIT}`);
+  if (Number(bucket.file_size_limit) !== options.fileSizeLimit) {
+    problems.push(`file_size_limit is ${bucket.file_size_limit}, expected ${options.fileSizeLimit}`);
   }
-  const mimes = bucket.allowed_mime_types || [];
-  if (mimes.length !== 1 || mimes[0] !== 'application/pdf') {
-    problems.push(`allowed_mime_types is ${JSON.stringify(mimes)}, expected ["application/pdf"]`);
+  const mimes = [...(bucket.allowed_mime_types || [])].sort();
+  const expected = [...options.allowedMimeTypes].sort();
+  if (mimes.length !== expected.length || mimes.some((m, i) => m !== expected[i])) {
+    problems.push(`allowed_mime_types is ${JSON.stringify(mimes)}, expected ${JSON.stringify(expected)}`);
   }
   return problems;
 };
 
-const ensureBucket = async (supabase, name = bucketName(), { checkOnly = false } = {}) => {
+const ensureBucket = async (supabase, name = bucketName(), { checkOnly = false, options = BUCKET_OPTIONS } = {}) => {
   let { data: bucket, error } = await supabase.storage.getBucket(name);
   const missing = error && /not found/i.test(error.message);
   if (error && !missing) throw new Error(`getBucket: ${error.message}`);
@@ -74,11 +85,11 @@ const ensureBucket = async (supabase, name = bucketName(), { checkOnly = false }
   let action = 'unchanged';
   if (!checkOnly) {
     if (missing) {
-      const res = await supabase.storage.createBucket(name, BUCKET_OPTIONS);
+      const res = await supabase.storage.createBucket(name, options);
       if (res.error) throw new Error(`createBucket: ${res.error.message}`);
       action = 'created';
-    } else if (verifyBucket(bucket).length) {
-      const res = await supabase.storage.updateBucket(name, BUCKET_OPTIONS);
+    } else if (verifyBucket(bucket, options).length) {
+      const res = await supabase.storage.updateBucket(name, options);
       if (res.error) throw new Error(`updateBucket: ${res.error.message}`);
       action = 'updated';
     }
@@ -93,25 +104,31 @@ const ensureBucket = async (supabase, name = bucketName(), { checkOnly = false }
   if (listError) throw new Error(`listBuckets: ${listError.message}`);
   const otherPublic = (all || []).filter((b) => b.public).map((b) => `bucket "${b.id}" is public`);
 
-  return { action, bucket, problems: [...verifyBucket(bucket), ...otherPublic] };
+  return { action, bucket, problems: [...verifyBucket(bucket, options), ...otherPublic] };
 };
 
 const main = async () => {
   const envFile = loadEnv();
-  const name = bucketName();
   const checkOnly = process.argv.includes('--check');
-  const { action, bucket, problems } = await ensureBucket(serviceClient(), name, { checkOnly });
-  console.log(`env file: ${envFile}  bucket: ${name}  action: ${checkOnly ? 'check only' : action}`);
-  if (bucket) {
-    console.log(
-      `public=${bucket.public} file_size_limit=${bucket.file_size_limit} allowed_mime_types=${JSON.stringify(bucket.allowed_mime_types)}`
-    );
-  }
-  if (problems.length) {
-    console.error(`FAIL: ${problems.join('; ')}`);
-    process.exitCode = 1;
-  } else {
-    console.log('OK: bucket is private, 50 MB, PDF only');
+  const supabase = serviceClient();
+  const targets = [
+    { name: bucketName(), options: BUCKET_OPTIONS, summary: 'private, 50 MB, PDF only' },
+    { name: blogBucketName(), options: BLOG_BUCKET_OPTIONS, summary: 'private, 5 MB, images only' }
+  ];
+  for (const { name, options, summary } of targets) {
+    const { action, bucket, problems } = await ensureBucket(supabase, name, { checkOnly, options });
+    console.log(`env file: ${envFile}  bucket: ${name}  action: ${checkOnly ? 'check only' : action}`);
+    if (bucket) {
+      console.log(
+        `public=${bucket.public} file_size_limit=${bucket.file_size_limit} allowed_mime_types=${JSON.stringify(bucket.allowed_mime_types)}`
+      );
+    }
+    if (problems.length) {
+      console.error(`FAIL (${name}): ${problems.join('; ')}`);
+      process.exitCode = 1;
+    } else {
+      console.log(`OK: bucket ${name} is ${summary}`);
+    }
   }
 };
 
@@ -124,4 +141,16 @@ if (require.main === module) {
   });
 }
 
-module.exports = { ensureBucket, verifyBucket, serviceClient, bucketName, FILE_SIZE_LIMIT, ALLOWED_MIME_TYPES };
+module.exports = {
+  ensureBucket,
+  verifyBucket,
+  serviceClient,
+  bucketName,
+  blogBucketName,
+  FILE_SIZE_LIMIT,
+  ALLOWED_MIME_TYPES,
+  BUCKET_OPTIONS,
+  BLOG_FILE_SIZE_LIMIT,
+  BLOG_ALLOWED_MIME_TYPES,
+  BLOG_BUCKET_OPTIONS
+};

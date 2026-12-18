@@ -3,7 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Old HashRouter links (/#/notes/abc) become path URLs (/notes/abc) before the app starts.
+      // Same logic as services/legacyHashRedirect.ts.
+      (function () {
+        try {
+          var target = location.hash.slice(1);
+          if (location.hash.indexOf('#/') === 0 && /^\/(?![\/\\])/.test(target)) {
+            history.replaceState(null, '', target);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>SelfWinner</title>
+    <!--seo-head-->
     <!-- Add these lines inside <head> -->
         <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -76,7 +89,7 @@
 
 </head>
   <body class="bg-gray-50 text-gray-900 antialiased">
-    <div id="root"></div>
+    <div id="root"><!--app-html--></div>
   <script type="module" src="/index.tsx"></script>
 </body>
 </html>

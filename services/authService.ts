@@ -145,6 +145,7 @@ class AuthService {
   }
 
   getStoredUser(): User | null {
+    if (typeof localStorage === 'undefined') return null; // build-time prerender has no storage
     const userStr = localStorage.getItem('user');
     if (userStr) {
       try {
@@ -157,6 +158,7 @@ class AuthService {
   }
 
   getToken(): string | null {
+    if (typeof localStorage === 'undefined') return null;
     return localStorage.getItem('token');
   }
 

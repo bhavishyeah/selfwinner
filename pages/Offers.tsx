@@ -181,23 +181,9 @@ const Offers: React.FC = () => {
                 Why Choose SelfWinner?
               </h2>
               <p className="text-lg text-secondary/70 mb-8">
-                Join thousands of students who are already acing their exams with our premium resources.
+                Premium, quality-checked study notes at fair prices.
               </p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-center">
-                <div>
-                  <div className="text-4xl font-black text-primary mb-2 font-dela">SOON...</div>
-                  <div className="text-sm font-medium text-secondary/70">Active Students</div>
-                </div>
-                <div>
-                  <div className="text-4xl font-black text-primary mb-2 font-dela">SOON...</div>
-                  <div className="text-sm font-medium text-secondary/70">Premium Notes</div>
-                </div>
-                <div>
-                  <div className="text-4xl font-black text-primary mb-2 font-dela">SOON...</div>
-                  <div className="text-sm font-medium text-secondary/70">Success Rate</div>
-                </div>
               </div>
-            </div>
           </div>
         </section>
 

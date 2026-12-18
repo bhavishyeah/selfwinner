@@ -4,7 +4,8 @@ import axios from 'axios';
 // VITE_API_URL is the backend origin (for example https://api.example.com). A production build without it
 // would call the wrong host, so fail loudly; development falls back to the local backend.
 const configuredUrl = import.meta.env.VITE_API_URL as string | undefined;
-if (!configuredUrl && import.meta.env.PROD) {
+// Browser only: the build-time prerender imports this module in Node and has no API calls to make.
+if (!configuredUrl && import.meta.env.PROD && typeof window !== 'undefined') {
   throw new Error('VITE_API_URL is not set. Set it to the backend URL (for example https://api.example.com) before building.');
 }
 export const API_ORIGIN = (configuredUrl || 'http://localhost:5000').replace(/\/+$/, '');
@@ -53,7 +54,7 @@ api.interceptors.response.use(
       // The session is no longer valid: clear it and go to the sign-in page.
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      window.location.href = '/#/auth';
+      window.location.href = '/auth';
     }
     return Promise.reject(error);
   }

@@ -2,6 +2,7 @@ import AnnouncementBanner from './AnnouncementBanner';
 import { Outlet, useNavigate } from 'react-router-dom';
 import Header from './Header';
 import Footer from './Footer';
+import ConsentBanner from './ConsentBanner';
 import authService from '../services/authService';
 
 interface LayoutProps {
@@ -28,6 +29,7 @@ const Layout: React.FC<LayoutProps> = ({ user, onAuthChange }) => {
       </main>
       
       <Footer />
+      <ConsentBanner />
     </div>
   );
 };

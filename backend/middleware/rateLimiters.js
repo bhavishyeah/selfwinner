@@ -34,6 +34,13 @@ const viewerTokenLimiter = make({
   message: tooMany,
   keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
 });
+// Blog writes run after `protect`, so they are keyed per admin user.
+const blogWriteLimiter = make({
+  windowMs: 15 * MINUTE,
+  limit: 60,
+  message: tooMany,
+  keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
+});
 const viewerStreamLimiter = make({ windowMs: 15 * MINUTE, limit: 300, message: tooMany });
 
 module.exports = {
@@ -45,5 +52,6 @@ module.exports = {
   googleLimiter,
   contactLimiter,
   viewerTokenLimiter,
-  viewerStreamLimiter
+  viewerStreamLimiter,
+  blogWriteLimiter
 };

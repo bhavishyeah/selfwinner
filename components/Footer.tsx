@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { openSettings } from '../consent/consentStore';
 
 const Footer: React.FC = () => {
   return (
@@ -15,7 +16,7 @@ const Footer: React.FC = () => {
               <span className="font-bold text-xl text-white">SelfWinner</span>
             </div>
             <p className="text-sm text-gray-400">
-              Your trusted platform for buying and selling academic notes. Join thousands of students sharing knowledge.
+              A platform for buying and selling quality-checked academic notes.
             </p>
           </div>
 
@@ -43,6 +44,11 @@ const Footer: React.FC = () => {
                   Offers
                 </Link>
               </li>
+              <li>
+                <Link to="/blog" className="hover:text-white transition-colors">
+                  Blog
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -59,6 +65,16 @@ const Footer: React.FC = () => {
                 <Link to="/contact" className="hover:text-white transition-colors">
                   Contact Us
                 </Link>
+              </li>
+              <li>
+                <Link to="/legal#privacy" className="hover:text-white transition-colors">
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <button type="button" onClick={openSettings} className="hover:text-white transition-colors">
+                  Cookie settings
+                </button>
               </li>
               <li>
                 <Link to="/legal" className="hover:text-white transition-colors">
@@ -90,21 +106,6 @@ const Footer: React.FC = () => {
                 <span>India</span>
               </li>
             </ul>
-            {/* Social Media */}
-            <div className="flex space-x-4 mt-4">
-              <a href="#" className="text-gray-400 hover:text-white transition-colors">
-                <i className="fab fa-facebook text-xl"></i>
-              </a>
-              <a href="#" className="text-gray-400 hover:text-white transition-colors">
-                <i className="fab fa-twitter text-xl"></i>
-              </a>
-              <a href="#" className="text-gray-400 hover:text-white transition-colors">
-                <i className="fab fa-instagram text-xl"></i>
-              </a>
-              <a href="#" className="text-gray-400 hover:text-white transition-colors">
-                <i className="fab fa-linkedin text-xl"></i>
-              </a>
-            </div>
           </div>
         </div>
 

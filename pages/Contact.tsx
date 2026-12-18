@@ -142,26 +142,6 @@ const Contact: React.FC = () => {
                 </div>
               </a>
 
-              {/* WhatsApp Card */}
-              <a 
-                href="https://wa.me/919876543210"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="reveal reveal-left delay-100 group flex items-start gap-5 p-6 rounded-2xl bg-white border border-slate-100 shadow-soft hover:shadow-lg hover:border-green-500/30 transition-all duration-300"
-              >
-                <div className="size-12 rounded-xl bg-green-50 text-green-500 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
-                  <span className="material-symbols-outlined">chat</span>
-                </div>
-                <div className="flex flex-col">
-                  <h3 className="text-lg font-bold text-secondary group-hover:text-green-500 transition-colors">WhatsApp Support</h3>
-                  <p className="text-secondary/70 text-sm mb-1">Fastest response for students</p>
-                  <span className="text-secondary font-semibold">COMING SOON</span>
-                </div>
-                <div className="ml-auto text-slate-300 group-hover:text-green-500 transition-colors self-center">
-                  <span className="material-symbols-outlined">arrow_forward</span>
-                </div>
-              </a>
-
               {/* Operating Hours Card */}
               <div className="reveal reveal-left delay-200 flex items-start gap-5 p-6 rounded-2xl bg-white border border-slate-100 shadow-soft">
                 <div className="size-12 rounded-xl bg-orange-50 text-orange-500 flex items-center justify-center shrink-0">
@@ -177,16 +157,7 @@ const Contact: React.FC = () => {
                 </div>
               </div>
 
-              {/* Trust/Social Proof */}
-              <div className="reveal delay-300 mt-4 px-2 flex items-center gap-3 text-slate-400 text-sm">
-                <div className="flex -space-x-2">
-                  <div className="size-8 rounded-full border-2 border-white bg-gradient-to-br from-blue-400 to-blue-600"></div>
-                  <div className="size-8 rounded-full border-2 border-white bg-gradient-to-br from-purple-400 to-purple-600"></div>
-                  <div className="size-8 rounded-full border-2 border-white bg-gradient-to-br from-pink-400 to-pink-600"></div>
-                </div>
-                <p>Trusted by <span className="font-bold text-secondary">10,000+</span> students</p>
               </div>
-            </div>
 
             {/* Right Column: Contact Form */}
             <div className="lg:col-span-7">

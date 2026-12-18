@@ -151,15 +151,7 @@ const About: React.FC = () => {
                   SelfWinner was built to close that gap. We connect genuine effort with tangible value, ensuring that learning rewards both the reader and the author. We aren't just another file host; we are a curated environment where academic integrity meets accessibility.
                 </p>
               </div>
-              <div className="flex items-center gap-4 pt-4">
-                <div className="flex -space-x-3">
-                  <div className="w-10 h-10 rounded-full bg-slate-100 border-2 border-white flex items-center justify-center text-xs font-bold text-slate-500">JP</div>
-                  <div className="w-10 h-10 rounded-full bg-blue-100 border-2 border-white flex items-center justify-center text-xs font-bold text-blue-500">AS</div>
-                  <div className="w-10 h-10 rounded-full bg-slate-100 border-2 border-white flex items-center justify-center text-xs font-bold text-slate-500">MK</div>
-                </div>
-                <span className="text-sm text-slate-500 font-medium">Trusted by serious students</span>
               </div>
-            </div>
 
             {/* Image Card */}
             <div className="reveal reveal-pop order-1 lg:order-2 relative group delay-200">
@@ -256,8 +248,8 @@ const About: React.FC = () => {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {[
-              { icon: 'privacy_tip', title: 'Data Privacy', desc: 'User data is respected and strictly protected. We never sell your information to third parties.' },
-              { icon: 'thumb_down', title: 'Misuse Discouraged', desc: 'We actively monitor for and discourage content misuse to maintain a healthy academic environment.' },
+              { icon: 'privacy_tip', title: 'Data Privacy', desc: 'Your data is handled as described in our Privacy Policy.' },
+              { icon: 'thumb_down', title: 'Misuse Discouraged', desc: 'Content misuse is discouraged and can lead to account action.' },
               { icon: 'balance', title: 'Community Guidelines', desc: 'Standards exist to ensure quality. This isn\'t just about rules; it\'s about building a space for serious students.' }
             ].map((item, index) => (
               <div key={index} className={`reveal reveal-pop glass-card p-8 rounded-2xl text-center group ${index === 0 ? 'delay-100' : index === 1 ? 'delay-200' : 'delay-300'}`}>

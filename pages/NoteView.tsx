@@ -306,7 +306,7 @@ let access = await checkAccess('note', id);
                 </div>
 
                 <button
-                  onClick={() => window.open(`/#/viewer/${note._id}`, '_blank')}
+                  onClick={() => window.open(`/viewer/${note._id}`, '_blank')}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-400 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-900/40"
                 >
                   <i className="fas fa-external-link-alt" />

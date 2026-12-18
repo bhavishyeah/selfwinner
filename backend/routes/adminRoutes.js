@@ -26,6 +26,9 @@ getAdminNotifications,
 // All admin routes require authentication + admin role
 router.use(protect, admin);
 
+// Blog management (posts, publishing, images)
+router.use('/blog', require('./blogAdminRoutes'));
+
 // @route   GET /api/admin/users
 // @desc    Get all users
 // @access  Private (Admin only)

@@ -1,6 +1,10 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { redirectLegacyHash } from './services/legacyHashRedirect';
+
+// Old /#/path links become /path before the router reads the URL.
+redirectLegacyHash();
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import authService from '../services/authService';
 import { uploadNote } from '../services/notesService';
 import {
@@ -21,7 +21,10 @@ import {
   updateAdminNotification
 } from '../services/adminService';
 
-type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'notifications' | 'audit';
+// Loaded on demand so the blog editor (TipTap) is not part of the main bundle.
+const AdminBlog = React.lazy(() => import('./admin/AdminBlog'));
+
+type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'notifications' | 'audit' | 'blog';
 
 const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'upload', label: 'Upload Note', icon: 'fa-upload' },
@@ -31,7 +34,8 @@ const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'payments', label: 'Payments', icon: 'fa-credit-card' },
   { key: 'settings', label: 'Settings', icon: 'fa-cog' },
   { key: 'notifications', label: 'Notifications', icon: 'fa-bell' },
-  { key: 'audit', label: 'Audit Log', icon: 'fa-history' }
+  { key: 'audit', label: 'Audit Log', icon: 'fa-history' },
+  { key: 'blog', label: 'Blog', icon: 'fa-pen-nib' }
 ];
 
 const Admin: React.FC = () => {
@@ -176,6 +180,7 @@ const Admin: React.FC = () => {
                 {sectionErrors[activeSection] && (
                   <div role="alert" className="mb-4 rounded-lg bg-rose-100 px-4 py-3 text-sm text-rose-700">Could not load this section: {sectionErrors[activeSection]}</div>
                 )}
+                {activeSection === 'blog' && (<Suspense fallback={<div className="text-sm text-slate-500">Loading blog...</div>}><AdminBlog /></Suspense>)}
                 {activeSection === 'upload' && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 max-w-3xl">
                     <h3 className="text-lg font-semibold mb-4">Upload New Note</h3>

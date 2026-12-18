@@ -14,10 +14,11 @@ const require = createRequire(import.meta.url);
 const { Client } = require('pg');
 const { pgOptions } = require('../../db/pgConfig.js');
 const { checkSecurity, API_ROLES } = require('../../db/check-rls.js');
-const { ensureBucket, serviceClient, bucketName } = require('../../db/setup-storage.js');
+const { readMigrations } = require('../../db/migrate.js');
+const { ensureBucket, serviceClient, bucketName, blogBucketName, BLOG_BUCKET_OPTIONS } = require('../../db/setup-storage.js');
 
 const APP_TABLES = [
-  'admin_audit_logs', 'bundle_notes', 'bundles', 'contact_messages', 'coupon_items',
+  'admin_audit_logs', 'blog_media', 'blog_posts', 'bundle_notes', 'bundles', 'contact_messages', 'coupon_items',
   'coupon_redemptions', 'coupons', 'notes', 'notifications', 'otps', 'profiles',
   'purchases', 'settings', 'users', 'view_logs'
 ];
@@ -42,11 +43,7 @@ describe('dev Supabase project: database lockdown', () => {
 
   it('has every migration applied', async () => {
     const { rows } = await client.query('select file from public.schema_migrations order by version');
-    expect(rows.map((r) => r.file)).toEqual([
-      '0001_extensions_and_helpers.sql',
-      '0002_core_tables.sql',
-      '0003_row_level_security.sql'
-    ]);
+    expect(rows.map((r) => r.file)).toEqual(readMigrations().map((m) => m.file));
   });
 
   it('passes the CI security check', async () => {
@@ -98,6 +95,17 @@ describe('dev Supabase project: Data API and Storage', () => {
   it('the notes bucket exists, is private, 50 MB, PDF only, and no bucket is public', async () => {
     const { problems } = await ensureBucket(serviceClient(), bucketName(), { checkOnly: true });
     expect(problems).toEqual([]);
+  });
+
+  it('the blog-images bucket exists, is private, 5 MB, images only', async () => {
+    const { bucket, problems } = await ensureBucket(serviceClient(), blogBucketName(), {
+      checkOnly: true,
+      options: BLOG_BUCKET_OPTIONS
+    });
+    expect(problems).toEqual([]);
+    expect(bucket.public).toBe(false);
+    expect(Number(bucket.file_size_limit)).toBe(5 * 1024 * 1024);
+    expect([...bucket.allowed_mime_types].sort()).toEqual(['image/gif', 'image/jpeg', 'image/png', 'image/webp']);
   });
 
   it('public-style and authenticated-style object URLs are refused without credentials', async () => {

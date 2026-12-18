@@ -39,7 +39,7 @@ let consoleSpy: ReturnType<typeof vi.spyOn> | undefined;
 
 beforeEach(() => {
   localStorage.setItem('token', 'test-token');
-  window.location.hash = '#/profile-setup';
+  window.history.pushState({}, '', '/profile-setup');
   consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
   (globalThis as any).IntersectionObserver = class {
     observe() {}

@@ -55,6 +55,12 @@ These are compiled into the browser bundle, so they must never hold a secret. No
 | `VITE_API_URL` | Vercel (Production, and Preview if used) | Public. The Railway public URL plus `/api` |
 | `VITE_GOOGLE_CLIENT_ID` | Vercel | Public |
 | `VITE_RAZORPAY_KEY_ID` | Vercel | Public (key id only, never the secret) |
+| `VITE_SITE_URL` | Vercel | Public. `https://selfwinner.com`; used for canonical URLs and the sitemap |
+| `VITE_ADSENSE_CLIENT` | Vercel | Public. Your `ca-pub-...` id. Leave unset until AdSense approves the site: ads, the account meta tag and `/ads.txt` stay off while it is empty |
+| `VITE_ADSENSE_SLOT` | Vercel | Public. Ad unit id, set after approval |
+| `VITE_GOOGLE_SITE_VERIFICATION` | Vercel | Public, optional. Adds a Search Console verification meta tag |
+
+`VITE_API_URL` must also be visible to Vercel Functions (the blog, sitemap and media functions in `api/` call the Railway API with it).
 
 ### Railway (backend)
 
@@ -67,6 +73,7 @@ Root directory `backend`. Required names are checked at startup by `backend/conf
 | `SUPABASE_URL` | yes | Public | `https://<project-ref>.supabase.co`, no path |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | Secret | Server only |
 | `SUPABASE_NOTES_BUCKET` | yes | Public | Name of the private bucket |
+| `SUPABASE_BLOG_BUCKET` | no | Public | Private bucket for blog images, default `blog-images`. Create it with `node db/setup-storage.js` |
 | `JWT_SECRET` | yes | Secret | |
 | `RAZORPAY_KEY_ID` | yes | Public | |
 | `RAZORPAY_KEY_SECRET` | yes | Secret | |
@@ -95,7 +102,7 @@ Do not set `MONGODB_URI` or any `CLOUDINARY_*` variable anywhere. They are no lo
 
 Config files in the repository:
 
-- `vercel.json`: framework Vite, build `vite build`, output `dist`, and a rewrite of all paths to `/index.html`. The app uses `HashRouter` (`App.tsx`), so deep links look like `/#/bundles/<id>` and the rewrite is a harmless safety net.
+- `vercel.json`: framework Vite, build `npm run build` (client build, SSR build of `entry-server.tsx`, then `scripts/prerender.mjs`), output `dist`. The app uses `BrowserRouter` (`App.tsx`), so links are plain paths such as `/bundles/<id>`; old `/#/path` links are redirected to `/path` by `services/legacyHashRedirect.ts` and an inline script in `index.html`. The nine public pages are prerendered to `dist/<route>/index.html`, `dist/404.html` serves unknown paths with a 404 status, and there is no catch-all rewrite: only client-only routes (`/auth`, `/dashboard`, `/admin`, `/profile-setup`, `/viewer/:id`, `/notes/:id`, `/bundles/:id`) rewrite to `dist/app-shell.html` (noindex). `node scripts/check-prerender.mjs` checks the build output.
 - `backend/railway.json`: root directory `backend`, build `npm ci`, start `npm start`, health check `GET /api/health`, restart on failure. Set the service root directory to `backend` in the Railway dashboard. Express uses `trust proxy` = 1 so logs and the rate limiter see the real client IP.
 
 Steps (the ones marked "you" need your accounts and secrets):
@@ -122,6 +129,22 @@ Steps (the ones marked "you" need your accounts and secrets):
 - Open the admin panel and export the audit log.
 - Railway logs show real client IPs and no secrets.
 
+## Blog, SEO and ads
+
+- Routing and crawlable HTML: public pages are prerendered at build time (see Deployment). `/blog`, `/blog/tag/:tag`, `/blog/:slug`, `/sitemap.xml`, `/ads.txt` and `/blog-media/:id` are Vercel Functions in `api/` that read the Railway API at request time (cache 10 s), so a published post appears without a redeploy.
+- Blog: admin dashboard, Blog section. Posts are drafts, published, or scheduled (a published post with a future date goes live at that time). The blog ships empty.
+- Ads: `components/GoogleAd.tsx` renders only when `VITE_ADSENSE_CLIENT` is set, the visitor accepted cookies (`consent/consentStore.ts`), the path is a blog path (`components/adPolicy.ts`) and the content is long enough (post body of 300 words or more, blog list of 3 posts or more). No AdSense script is in `index.html`.
+- Privacy text in `pages/Legal.tsx` is draft text for the owner to review.
+
+### Owner steps
+
+1. Vercel: set `VITE_SITE_URL`; confirm `VITE_API_URL` reaches Functions; deploy; on the preview check `/missing` returns 404 and `/blog` returns HTML.
+2. Railway: optionally set `SUPABASE_BLOG_BUCKET`; deploy the backend before or with the frontend.
+3. Production database: apply `0005_blog.sql` and create the blog bucket only after you decide to (`node db/migrate.js`, `node db/setup-storage.js`, `node db/check-rls.js`).
+4. Search Console: add the property and submit `https://selfwinner.com/sitemap.xml`.
+5. Write real, original posts. AdSense reviewers expect useful content.
+6. AdSense: add the site, request review. After approval set `VITE_ADSENSE_CLIENT` and `VITE_ADSENSE_SLOT`, check `/ads.txt`, and consider Google's certified consent platform (then retire or adapt the built-in banner).
+7. Review the draft privacy text and the contact addresses. The footer phone number (+91 1234567890) is a placeholder that still needs a real value or removal.
 ## Notes
 
 - Creator role: not implemented. Only `user` and `admin` roles exist.

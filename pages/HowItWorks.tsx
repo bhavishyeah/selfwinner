@@ -324,7 +324,7 @@ const HowItWorks: React.FC = () => {
               Ready to <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-primary">Ace</span> Your Exams?
             </h2>
             <p className="reveal delay-200 text-xl text-secondary/70 mb-10 max-w-2xl mx-auto">
-              Join thousands of students who are learning smarter, not harder. Start your journey with SelfWinner today.
+              Learn smarter, not harder. Start your journey with SelfWinner today.
             </p>
             <div className="reveal delay-300 flex flex-col sm:flex-row items-center justify-center gap-4">
               <button 

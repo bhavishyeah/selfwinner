@@ -101,7 +101,7 @@ const Legal: React.FC = () => {
               <div className="flex items-center gap-3">
                 <div className="flex h-8 w-fit shrink-0 items-center justify-center gap-x-2 rounded-full bg-white border border-slate-100 px-3 shadow-sm">
                   <span className="material-symbols-outlined text-primary text-[18px]">update</span>
-                  <p className="text-secondary/60 text-xs font-bold uppercase tracking-wide">Last Updated: December 2025</p>
+                  <p className="text-secondary/60 text-xs font-bold uppercase tracking-wide">Last Updated: DRAFT, pending owner review</p>
                 </div>
               </div>
                  <div className="absolute top-1/4 left-[-2%] rounded-2xl flex items-center justify-center opacity-80 p-3 animate-float-legal-delayed" style={{ width: '400px', height: '400px' }}>
@@ -169,12 +169,38 @@ const Legal: React.FC = () => {
                     </div>
                   </div>
                   
-                  {/* Promise Box */}
-                  <div className="bg-slate-50 rounded-lg p-5">
-                    <h4 className="font-bold text-secondary mb-2 text-sm uppercase tracking-wide">Our Promise</h4>
-                    <p className="text-secondary/70 text-sm leading-relaxed">
-                      We <strong>never</strong> sell your data to third parties. Sensitive personal information not essential for the service is never collected. You have full control to request data deletion at any time via your Profile settings.
-                    </p>
+                  {/* DRAFT policy text: owner must review before relying on it. */}
+                  <div className="flex flex-col gap-6 text-sm leading-relaxed text-secondary/70">
+                    <div className="flex flex-col gap-2">
+                      <h3 className="font-bold text-secondary">Information we collect</h3>
+                      <p>
+                        Account and profile details you give us (name, email address, profile preferences), purchase records for notes and bundles, messages you send through the contact form, and technical data such as IP address and browser type, which we use for security and to keep the service running. Payments are handled by Razorpay, sign-in with Google is handled by Google, and email delivery uses Resend. These providers process data under their own privacy policies. We do not store card details.
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <h3 className="font-bold text-secondary">Cookies and local storage</h3>
+                      <p>
+                        We store your sign-in token and your cookie choice in your browser so the site works as expected. Ads are shown only on blog pages, only if you accept, and only once advertising is switched on for this site.
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <h3 className="font-bold text-secondary">Advertising (Google AdSense)</h3>
+                      <p>
+                        If you accept cookies, Google and its advertising partners may use cookies and similar technologies to show and measure ads on our blog pages. You can manage personalised ads in <a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">Google Ad Settings</a>, or opt out of many vendors at <a href="https://www.aboutads.info" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">aboutads.info</a>. You can withdraw consent at any time with "Cookie settings" in the site footer.
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <h3 className="font-bold text-secondary">Retention, deletion and children</h3>
+                      <p>
+                        We keep account and purchase records for as long as your account exists and as the law requires. You can ask us to delete your data at any time. SelfWinner is not directed at children under 13, and we do not knowingly collect their data.
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-2">
+                      <h3 className="font-bold text-secondary">Contact</h3>
+                      <p>
+                        For privacy questions or deletion requests, write to <a href="mailto:support@selfwinner.com" className="font-semibold text-primary underline">support@selfwinner.com</a>.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>

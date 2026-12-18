@@ -1,6 +1,6 @@
 // Property 2: Preservation - route guards (requirement 3.11)
 // Public pages render without a login. NoteView, BundleView, Dashboard and ProfileSetup stay login-only.
-// Observed on unfixed code: a guarded route without a token redirects to #/auth; a public route keeps its hash.
+// Observed on unfixed code: a guarded route without a token redirects to /auth; a public route keeps its path.
 // Unknown URLs (wildcard to Home) and /bundle/:id are known bug inputs (1.37, 1.38) and are not covered here.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -66,10 +66,10 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const hashPath = () => window.location.hash.replace(/^#/, '') || '/';
+const currentPath = () => window.location.pathname;
 
 async function renderAt(path: string) {
-  window.location.hash = `#${path}`;
+  window.history.pushState({}, '', path);
   const utils = render(
     <Boundary>
       <App />
@@ -85,7 +85,7 @@ describe('3.11 public pages render without a login', () => {
     await fc.assert(
       fc.asyncProperty(fc.constantFrom(...PUBLIC_PAGES), async (path) => {
         const utils = await renderAt(path);
-        await waitFor(() => expect(hashPath()).toBe(path));
+        await waitFor(() => expect(currentPath()).toBe(path));
         expect(utils.queryByTestId('crashed')?.textContent ?? null).toBeNull();
         expect(utils.container.textContent?.length ?? 0).toBeGreaterThan(0);
         cleanup();
@@ -100,7 +100,7 @@ describe('3.11 login-only pages require a login', () => {
     await fc.assert(
       fc.asyncProperty(fc.constantFrom(...LOGIN_ONLY), async (path) => {
         await renderAt(path);
-        await waitFor(() => expect(hashPath()).toBe('/auth'));
+        await waitFor(() => expect(currentPath()).toBe('/auth'));
         cleanup();
       }),
       { numRuns: 4 }
@@ -109,7 +109,7 @@ describe('3.11 login-only pages require a login', () => {
 
   it('/admin is closed to anonymous visitors (redirects to Home)', async () => {
     await renderAt('/admin');
-    await waitFor(() => expect(hashPath()).toBe('/'));
+    await waitFor(() => expect(currentPath()).toBe('/'));
   });
 
   it('with a valid session the guarded routes stay on their own URL', async () => {
@@ -117,7 +117,7 @@ describe('3.11 login-only pages require a login', () => {
       fc.asyncProperty(fc.constantFrom(...LOGIN_ONLY), async (path) => {
         localStorage.setItem('token', 'test-token');
         await renderAt(path);
-        await waitFor(() => expect(hashPath()).toBe(path));
+        await waitFor(() => expect(currentPath()).toBe(path));
         cleanup();
       }),
       { numRuns: 4 }

@@ -131,11 +131,11 @@ const result = await axios.post(`${API_ORIGIN}/api/auth/google/callback`, {
         if (onLoginSuccess) onLoginSuccess();
         setTimeout(() => {
           if (result.data.user.role === 'admin') {
-            window.location.href = '/#/admin';
+            window.location.href = '/admin';
           } else if (result.data.user.isNewUser) {
             navigate('/profile-setup');
           } else {
-            window.location.href = '/#/dashboard';
+            window.location.href = '/dashboard';
           }
         }, 300);
       }
