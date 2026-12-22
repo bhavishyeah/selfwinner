@@ -170,7 +170,7 @@ const listCompletedWithNotes = async (userId, client) => {
   const { rows } = await run(client)(
     `select bn.bundle_id, n.id, n.title, n.subject
        from bundle_notes bn join notes n on n.id = bn.note_id
-      where bn.bundle_id = any($1::uuid[]) and n.status = 'active'
+      where bn.bundle_id = any($1::uuid[]) and n.status in ('active', 'approved')
       order by bn.bundle_id, bn.position, n.id`,
     [bundleIds]
   );

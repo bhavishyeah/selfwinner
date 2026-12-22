@@ -7,6 +7,7 @@
 // purchase of a bundle that contains it. A bundle is open when it is free or has a completed purchase.
 // The single-item and set-based versions share the same SQL conditions.
 const { isUuid, run } = require('../repositories/_shared');
+const { isPublishedStatus } = require('../repositories/noteRepo');
 
 const NOTE_ACCESS = `(n.price = 0
   or exists (select 1 from purchases p
@@ -74,7 +75,7 @@ const hasItemAccess = (user, itemType, itemId, client) => {
   return Promise.resolve(false);
 };
 
-// Inactive items are hidden from everyone except admins.
-const isVisibleTo = (user, item) => Boolean(item) && (item.status === 'active' || Boolean(user && user.role === 'admin'));
+// Unpublished items (not active/approved) are hidden from everyone except admins.
+const isVisibleTo = (user, item) => Boolean(item) && (isPublishedStatus(item.status) || Boolean(user && user.role === 'admin'));
 
 module.exports = { hasAccess, hasBundleAccess, accessibleNoteIds, accessibleBundleIds, hasItemAccess, isVisibleTo };

@@ -1,6 +1,6 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import authService from '../services/authService';
-import { uploadNote } from '../services/notesService';
+import { uploadNote, deleteNote } from '../services/notesService';
 import {
   getAdminStats,
   getAdminUsers,
@@ -47,23 +47,18 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
   const [roleFilter, setRoleFilter] = useState('');
   const [notes, setNotes] = useState<any[]>([]);
   const [noteStatus, setNoteStatus] = useState('');
-  const [showPendingOnly, setShowPendingOnly] = useState(false);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>({});
   const [editingNote, setEditingNote] = useState<any>(null);
   const [selectedTx, setSelectedTx] = useState<any>(null);
-  const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
   const [notificationForm, setNotificationForm] = useState({ subject: '', message: '', audience: 'all', channel: 'in_app', scheduleAt: '' });
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditFilter, setAuditFilter] = useState({ actionType: '', adminEmail: '', dateFrom: '', dateTo: '' });
   const [refundForm, setRefundForm] = useState({ reason: '', refundType: 'full', refundAmount: '' });
-  const [bulkRejectReason, setBulkRejectReason] = useState('');
   const [notesPage, setNotesPage] = useState(1);
   const [txPage, setTxPage] = useState(1);
   const [auditPage, setAuditPage] = useState(1);
-  const [rejectingNote, setRejectingNote] = useState<any>(null);
-  const [singleRejectReason, setSingleRejectReason] = useState('');
   const [uploadForm, setUploadForm] = useState({ title: '', description: '', college: '', course: '', semester: '', subject: '', price: '', file: null as File | null });
   const [uploadMessage, setUploadMessage] = useState('');
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -115,6 +110,25 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
     } catch (err: any) {
       alert(err?.response?.data?.message || 'Action failed');
     }
+  };
+
+  // A note is visible to the public when its status is active (or approved, which counts as published).
+  // Hidden maps to 'inactive'. Publishing always sets 'active'.
+  const isPublished = (n: any) => n.status === 'active' || n.status === 'approved';
+
+  const togglePublished = async (n: any) => {
+    try {
+      const updated = await updateAdminNote(n._id, { status: isPublished(n) ? 'inactive' : 'active' });
+      setNotes((prev) => prev.map((x) => (x._id === n._id ? { ...x, ...updated } : x)));
+    } catch (err: any) {
+      alert(errorText(err));
+    }
+  };
+
+  const removeNote = async (n: any) => {
+    if (!window.confirm(`Delete "${n.title}"? This cannot be undone.`)) return;
+    if (await deleteNote(n._id)) setNotes((prev) => prev.filter((x) => x._id !== n._id));
+    else alert('Could not delete this note. If it is part of a bundle, remove it from the bundle first.');
   };
 
   const downloadAuditCsv = async () => {
@@ -304,24 +318,17 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                   <div className="rounded-xl border border-slate-200 bg-white p-5">
                     <div className="mb-4 flex gap-3 flex-wrap">
                       <select value={noteStatus} onChange={(e) => setNoteStatus(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
-                        <option value="">All Status</option>
-                        <option value="pending">Pending</option>
-                        <option value="approved">Approved</option>
-                        <option value="rejected">Rejected</option>
+                        <option value="">All</option>
+                        <option value="published">Published</option>
+                        <option value="hidden">Hidden</option>
+                        <option value="featured">Featured</option>
                       </select>
-                      <button className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white" onClick={async () => { const r = await getAdminNotes({ status: showPendingOnly ? 'pending' : noteStatus }); setNotes(r.notes || []); }}>Filter</button>
-                      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showPendingOnly} onChange={(e) => setShowPendingOnly(e.target.checked)} />Pending queue</label>
-                      <button className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white" onClick={async () => { await Promise.all(selectedNoteIds.map((id) => updateAdminNote(id, { status: 'approved' }))); setNotes((prev) => prev.map((n) => selectedNoteIds.includes(n._id) ? { ...n, status: 'approved' } : n)); setSelectedNoteIds([]); }}>Bulk Approve</button>
-                      <button className="rounded-lg bg-rose-600 px-3 py-2 text-sm text-white" onClick={async () => { if (!bulkRejectReason) return alert('Enter reject reason'); await Promise.all(selectedNoteIds.map((id) => updateAdminNote(id, { status: 'rejected', rejectedReason: bulkRejectReason }))); setNotes((prev) => prev.map((n) => selectedNoteIds.includes(n._id) ? { ...n, status: 'rejected', rejectedReason: bulkRejectReason } : n)); setSelectedNoteIds([]); setBulkRejectReason(''); }}>Bulk Reject</button>
-                      <input value={bulkRejectReason} onChange={(e) => setBulkRejectReason(e.target.value)} placeholder="Reject reason" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                      <button className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white" onClick={async () => { const r = await getAdminNotes({ status: noteStatus }); setNotes(r.notes || []); }}>Filter</button>
                     </div>
                     <div className="overflow-auto">
                       <table className="w-full min-w-[860px] text-sm">
                         <thead>
                           <tr className="border-b border-slate-200 text-left text-slate-500">
-                            <th className="py-2">
-                              <input type="checkbox" checked={notes.length > 0 && selectedNoteIds.length === notes.length} onChange={(e) => setSelectedNoteIds(e.target.checked ? notes.map((n) => n._id) : [])} />
-                            </th>
                             <th className="py-2">Title</th>
                             <th>Status</th>
                             <th>Price</th>
@@ -331,16 +338,15 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                         <tbody>
                           {notes.slice((notesPage - 1) * 10, notesPage * 10).map((n) => (
                             <tr key={n._id} className="border-b border-slate-100">
-                              <td><input type="checkbox" checked={selectedNoteIds.includes(n._id)} onChange={(e) => setSelectedNoteIds((prev) => e.target.checked ? [...prev, n._id] : prev.filter((id) => id !== n._id))} /></td>
                               <td className="py-2">{n.title}</td>
-                              <td>{n.status || 'pending'}</td>
+                              <td>{isPublished(n) ? 'Published' : 'Hidden'}{n.featured ? ' (Featured)' : ''}</td>
                               <td>₹{n.price}</td>
                               <td>
                                 <div className="flex gap-2">
-                                  <button onClick={async () => { await updateAdminNote(n._id, { status: 'approved' }); setNotes((prev) => prev.map((x) => x._id === n._id ? { ...x, status: 'approved' } : x)); }} className="rounded bg-emerald-100 px-2 py-1 text-emerald-700">Approve</button>
-                                  <button onClick={() => setRejectingNote(n)} className="rounded bg-rose-100 px-2 py-1 text-rose-700">Reject</button>
+                                  <button onClick={() => togglePublished(n)} className={`rounded px-2 py-1 ${isPublished(n) ? 'bg-slate-100 text-slate-700' : 'bg-emerald-100 text-emerald-700'}`}>{isPublished(n) ? 'Hide' : 'Publish'}</button>
                                   <button onClick={async () => { await updateAdminNote(n._id, { featured: !n.featured }); setNotes((prev) => prev.map((x) => x._id === n._id ? { ...x, featured: !x.featured } : x)); }} className="rounded bg-amber-100 px-2 py-1 text-amber-700">{n.featured ? 'Unfeature' : 'Feature'}</button>
                                   <button onClick={() => setEditingNote(n)} className="rounded bg-blue-100 px-2 py-1 text-blue-700">Edit</button>
+                                  <button onClick={() => removeNote(n)} className="rounded bg-rose-100 px-2 py-1 text-rose-700">Delete</button>
                                 </div>
                               </td>
                             </tr>
@@ -558,20 +564,6 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                   </div>
                 )}
 
-                {/* ── REJECT MODAL ── */}
-                {rejectingNote && (
-                  <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/40 p-4">
-                    <div className="w-full max-w-md rounded-xl bg-white p-5">
-                      <h3 className="text-lg font-bold mb-3">Reject Note</h3>
-                      <textarea className="w-full rounded border border-slate-200 px-3 py-2 text-sm" placeholder="Reason is required" value={singleRejectReason} onChange={(e) => setSingleRejectReason(e.target.value)} />
-                      <div className="mt-4 flex justify-end gap-2">
-                        <button className="rounded border px-3 py-2 text-sm" onClick={() => { setRejectingNote(null); setSingleRejectReason(''); }}>Cancel</button>
-                        <button className="rounded bg-rose-600 px-3 py-2 text-sm text-white" onClick={async () => { if (!singleRejectReason) return; await updateAdminNote(rejectingNote._id, { status: 'rejected', rejectedReason: singleRejectReason }); setNotes((prev) => prev.map((x) => x._id === rejectingNote._id ? { ...x, status: 'rejected', rejectedReason: singleRejectReason } : x)); setRejectingNote(null); setSingleRejectReason(''); }}>Reject</button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
                 {/* ── EDIT NOTE MODAL ── */}
                 {editingNote && (
                   <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/40 p-4">
@@ -581,15 +573,10 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                         <input className="w-full rounded border border-slate-200 px-3 py-2 text-sm" value={editingNote.title || ''} onChange={(e) => setEditingNote({ ...editingNote, title: e.target.value })} placeholder="Title" />
                         <input className="w-full rounded border border-slate-200 px-3 py-2 text-sm" value={editingNote.subject || ''} onChange={(e) => setEditingNote({ ...editingNote, subject: e.target.value })} placeholder="Subject" />
                         <input className="w-full rounded border border-slate-200 px-3 py-2 text-sm" type="number" value={editingNote.price || 0} onChange={(e) => setEditingNote({ ...editingNote, price: Number(e.target.value) })} placeholder="Price" />
-                        <select className="w-full rounded border border-slate-200 px-3 py-2 text-sm" value={editingNote.status || 'pending'} onChange={(e) => setEditingNote({ ...editingNote, status: e.target.value })}>
-                          <option value="pending">Pending</option>
-                          <option value="approved">Approved</option>
-                          <option value="rejected">Rejected</option>
-                        </select>
                       </div>
                       <div className="mt-4 flex justify-end gap-2">
                         <button className="rounded border px-3 py-2 text-sm" onClick={() => setEditingNote(null)}>Cancel</button>
-                        <button className="rounded bg-purple-600 px-3 py-2 text-sm text-white" onClick={async () => { const updated = await updateAdminNote(editingNote._id, editingNote); setNotes((prev) => prev.map((n) => n._id === updated._id ? updated : n)); setEditingNote(null); }}>Save</button>
+                        <button className="rounded bg-purple-600 px-3 py-2 text-sm text-white" onClick={async () => { const updated = await updateAdminNote(editingNote._id, { title: editingNote.title, subject: editingNote.subject, price: editingNote.price }); setNotes((prev) => prev.map((n) => n._id === updated._id ? updated : n)); setEditingNote(null); }}>Save</button>
                       </div>
                     </div>
                   </div>

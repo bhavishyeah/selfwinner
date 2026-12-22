@@ -280,7 +280,7 @@ exports.addNoteToBundle = async (req, res) => {
 
     // Check if note exists
     const note = await noteRepo.findById(noteId);
-    if (!note || note.status !== 'active') {
+    if (!note || !noteRepo.isPublishedStatus(note.status)) {
       return res.status(404).json({
         success: false,
         message: 'Note not found or inactive'

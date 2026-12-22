@@ -6,6 +6,12 @@ const PUBLIC_SELECT = `n.id, n.title, n.description, n.college, n.course, n.seme
   n.created_at, n.updated_at`;
 const ADMIN_SELECT = `${PUBLIC_SELECT}, n.rejected_reason, n.last_edited_by, n.last_edited_at, u.email as uploader_email`;
 const FROM = 'from notes n left join users u on u.id = n.uploaded_by';
+// A note is public when its status is one of these. 'approved' counts as published: admins never need
+// to approve their own uploads, so approving a note must not hide it. Every public visibility check
+// (SQL below, entitlement.isVisibleTo, bundleController) uses this one definition.
+const PUBLISHED_STATUSES = ['active', 'approved'];
+const PUBLISHED_SQL = "('active', 'approved')";
+const isPublishedStatus = (status) => PUBLISHED_STATUSES.includes(status);
 const toPublicNote = (row) =>
   row && {
     id: row.id,
@@ -41,7 +47,7 @@ const SORTS = {
 const DEFAULT_SORT = 'n.created_at desc, n.id';
 // Active notes matching cleaned filters (utils/cleanFilters). Every value is a $n parameter.
 const list = async (f = {}, client) => {
-  const where = [`n.status = 'active'`];
+  const where = [`n.status in ${PUBLISHED_SQL}`];
   const params = [];
   const eq = (column, value) => {
     if (value === null || value === undefined) return;
@@ -142,7 +148,7 @@ const countActiveByIds = async (ids, client) => {
   const valid = [...new Set(ids.filter(isUuid))];
   if (valid.length === 0) return 0;
   const { rows } = await run(client)(
-    `select count(*)::int as count from notes where id = any($1::uuid[]) and status = 'active'`,
+    `select count(*)::int as count from notes where id = any($1::uuid[]) and status in ${PUBLISHED_SQL}`,
     [valid]
   );
   return rows[0].count;
@@ -202,7 +208,7 @@ const listAccessibleForUser = async (userId, client) => {
   if (!isUuid(userId)) return [];
   const { rows } = await run(client)(
     `select ${PUBLIC_SELECT} ${FROM}
-      where n.status = 'active' and (n.price = 0
+      where n.status in ${PUBLISHED_SQL} and (n.price = 0
          or n.id in (select p.note_id from purchases p
                       where p.user_id = $1 and p.status = 'completed' and p.note_id is not null)
          or n.id in (select bn.note_id from bundle_notes bn
@@ -216,7 +222,11 @@ const listAccessibleForUser = async (userId, client) => {
 const listAdmin = async ({ search, status, page = 1, limit = 25 } = {}, client) => {
   const where = [];
   const params = [];
-  if (str(status)) {
+  // Filters used by the admin screen: published / hidden / featured; any other value is an exact status.
+  if (status === 'published') where.push(`n.status in ${PUBLISHED_SQL}`);
+  else if (status === 'hidden') where.push(`n.status not in ${PUBLISHED_SQL}`);
+  else if (status === 'featured') where.push('n.featured = true');
+  else if (str(status)) {
     params.push(status);
     where.push(`n.status = $${params.length}`);
   }
@@ -238,14 +248,16 @@ const listAdmin = async ({ search, status, page = 1, limit = 25 } = {}, client) 
 const counts = async (client) => {
   const { rows } = await run(client)(
     `select count(*)::int as total,
-            count(*) filter (where status = 'active')::int as active,
-            count(*) filter (where status = 'active' and price = 0)::int as free,
-            count(*) filter (where status = 'active' and price > 0)::int as paid
+            count(*) filter (where status in ${PUBLISHED_SQL})::int as active,
+            count(*) filter (where status in ${PUBLISHED_SQL} and price = 0)::int as free,
+            count(*) filter (where status in ${PUBLISHED_SQL} and price > 0)::int as paid
        from notes`
   );
   return rows[0];
 };
 module.exports = {
+  PUBLISHED_STATUSES,
+  isPublishedStatus,
   toPublicNote,
   toAdminNote,
   list,
