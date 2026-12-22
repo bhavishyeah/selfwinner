@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { openSettings } from '../consent/consentStore';
 
-const Footer: React.FC = () => {
+const Footer: React.FC<{ signedIn?: boolean }> = ({ signedIn }) => {
   return (
     <footer className="bg-gray-900 text-gray-300 mt-20">
       <div className="max-w-7xl mx-auto px-4 py-12">
@@ -25,8 +25,8 @@ const Footer: React.FC = () => {
             <h3 className="font-semibold text-white mb-4">Quick Links</h3>
             <ul className="space-y-2 text-sm">
               <li>
-                <Link to="/" className="hover:text-white transition-colors">
-                  Home
+                <Link to={signedIn ? '/dashboard' : '/'} className="hover:text-white transition-colors">
+                  {signedIn ? 'Dashboard' : 'Home'}
                 </Link>
               </li>
               <li>
@@ -95,11 +95,7 @@ const Footer: React.FC = () => {
             <ul className="space-y-3 text-sm">
               <li className="flex items-center space-x-2">
                 <i className="fas fa-envelope text-primary"></i>
-                <span>support@selfwinner.com</span>
-              </li>
-              <li className="flex items-center space-x-2">
-                <i className="fas fa-phone text-primary"></i>
-                <span>+91 1234567890</span>
+                <span>solobhavishya@gmail.com</span>
               </li>
               <li className="flex items-center space-x-2">
                 <i className="fas fa-map-marker-alt text-primary"></i>

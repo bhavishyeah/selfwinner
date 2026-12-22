@@ -38,7 +38,7 @@ const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'blog', label: 'Blog', icon: 'fa-pen-nib' }
 ];
 
-const Admin: React.FC = () => {
+const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
   const [activeSection, setActiveSection] = useState<SectionKey>('upload');
     const [stats, setStats] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
@@ -168,7 +168,7 @@ const Admin: React.FC = () => {
                 <p className="text-xs uppercase tracking-wide text-slate-400">Admin Panel</p>
                 <h2 className="text-lg font-bold text-slate-900">{sections.find((s) => s.key === activeSection)?.label}</h2>
               </div>
-              <button onClick={() => authService.logout()} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Logout</button>
+              <button onClick={() => (onLogout ? onLogout() : authService.logout())} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Logout</button>
             </div>
           </header>
 

@@ -50,7 +50,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
 
   // --- Mobile Menu Items ---
   const mobileNavItems = [
-    { label: 'HOME', path: '/' },
+    user ? { label: 'DASHBOARD', path: '/dashboard' } : { label: 'HOME', path: '/' },
     { label: 'NOTES', path: '/notes' },
     { label: 'BUNDLES', path: '/bundles' },
     { label: 'OFFERS', path: '/offers' },
@@ -62,7 +62,6 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
     { label: 'CONTACT', path: '/contact' },
     ...(user 
       ? [
-          { label: 'DASHBOARD', path: '/dashboard' },
           { label: 'LOGOUT', path: 'logout-action', isAction: true }
         ] 
       : [{ label: 'LOGIN', path: '/auth' }]
@@ -115,7 +114,6 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
     if (item.isAction && item.label === 'LOGOUT') {
         onLogout();
         closeMobileMenu();
-        navigate('/auth');
     } else {
         handleNav(item.path);
     }
@@ -201,10 +199,10 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
             {/* Desktop Navigation */}
             <nav className="hidden md:flex items-center gap-1 flex-1" ref={dropdownRef}>
               <button 
-                onClick={() => handleNav('/')}
-                className={`px-4 py-2 rounded-lg font-semibold text-sm transition-all whitespace-nowrap ${isActive('/') ? 'text-blue-600 bg-blue-50' : 'text-gray-700 hover:bg-gray-100'}`}
+                onClick={() => handleNav(user ? '/dashboard' : '/')}
+                className={`px-4 py-2 rounded-lg font-semibold text-sm transition-all whitespace-nowrap ${isActive(user ? '/dashboard' : '/') ? 'text-blue-600 bg-blue-50' : 'text-gray-700 hover:bg-gray-100'}`}
               >
-                <i className="fas fa-home mr-2"></i> Home
+                <i className="fas fa-home mr-2"></i> {user ? 'Dashboard' : 'Home'}
               </button>
               {Object.entries(dropdownMenus).map(([key, menu]) => (
                 <div key={key} className="relative">
@@ -347,7 +345,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
                     
                     <div className="flex justify-between items-end">
                         <div className="text-gray-400 text-xs sm:text-sm font-medium">
-                            support@selfwinner.com
+                            solobhavishya@gmail.com
                         </div>
                         
                         </div>

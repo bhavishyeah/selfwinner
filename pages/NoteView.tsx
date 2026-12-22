@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getNote, getBundles } from '../services/notesService';
 import { createOrder, verifyPayment, checkAccess, validateCoupon } from '../services/paymentService';
 import authService from '../services/authService';
+import { rememberCurrentPage } from '../services/postLoginRedirect';
 
 declare global {
   interface Window {
@@ -87,6 +88,7 @@ let access = await checkAccess('note', id);
       return;
     }
     if (!isAuthenticated) {
+      rememberCurrentPage();
       navigate('/auth');
       return;
     }
@@ -105,6 +107,7 @@ let access = await checkAccess('note', id);
 
   const handleBuy = async () => {
     if (!isAuthenticated) {
+      rememberCurrentPage();
       navigate('/auth');
       return;
     }

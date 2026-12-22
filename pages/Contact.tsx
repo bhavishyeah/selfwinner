@@ -8,7 +8,6 @@ const Contact: React.FC = () => {
     name: '',
     college: '',
     email: '',
-    phone: '',
     message: ''
   });
 
@@ -38,7 +37,7 @@ const Contact: React.FC = () => {
     try {
       const { data } = await api.post('/contact', formData);
       setResult({ ok: true, text: data?.message || 'Thank you for contacting us! We will get back to you soon.' });
-      setFormData({ name: '', college: '', email: '', phone: '', message: '' });
+      setFormData({ name: '', college: '', email: '', message: '' });
     } catch (error: any) {
       setResult({ ok: false, text: error?.response?.data?.message || 'Could not send your message. Please try again.' });
     } finally {
@@ -126,7 +125,7 @@ const Contact: React.FC = () => {
             <div className="lg:col-span-5 flex flex-col gap-6">
               {/* Email Card */}
               <a 
-                href="mailto:support@selfwinner.com"
+                href="mailto:solobhavishya@gmail.com"
                 className="reveal reveal-left group flex items-start gap-5 p-6 rounded-2xl bg-white border border-slate-100 shadow-soft hover:shadow-lg hover:border-primary/30 transition-all duration-300"
               >
                 <div className="size-12 rounded-xl bg-blue-50 text-blue-500 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
@@ -135,27 +134,12 @@ const Contact: React.FC = () => {
                 <div className="flex flex-col">
                   <h3 className="text-lg font-bold text-secondary group-hover:text-primary transition-colors">Email Support</h3>
                   <p className="text-secondary/70 text-sm mb-1">For general inquiries & notes</p>
-                  <span className="text-secondary font-semibold">support@selfwinner.com</span>
+                  <span className="text-secondary font-semibold">solobhavishya@gmail.com</span>
                 </div>
                 <div className="ml-auto text-slate-300 group-hover:text-primary transition-colors self-center">
                   <span className="material-symbols-outlined">arrow_forward</span>
                 </div>
               </a>
-
-              {/* Operating Hours Card */}
-              <div className="reveal reveal-left delay-200 flex items-start gap-5 p-6 rounded-2xl bg-white border border-slate-100 shadow-soft">
-                <div className="size-12 rounded-xl bg-orange-50 text-orange-500 flex items-center justify-center shrink-0">
-                  <span className="material-symbols-outlined">schedule</span>
-                </div>
-                <div className="flex flex-col">
-                  <h3 className="text-lg font-bold text-secondary">Operating Hours</h3>
-                  <p className="text-secondary/70 text-sm mb-2">Available for live support</p>
-                  <div className="inline-flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold uppercase tracking-wider">Everyday</span>
-                    <span className="text-secondary text-sm font-semibold">24 x 7</span>
-                  </div>
-                </div>
-              </div>
 
               </div>
 
@@ -201,7 +185,7 @@ const Contact: React.FC = () => {
                     </label>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="grid grid-cols-1 gap-6">
                     {/* Email */}
                     <label className="block space-y-2">
                       <span className="text-sm font-semibold text-slate-700">Email Address</span>
@@ -213,21 +197,6 @@ const Contact: React.FC = () => {
                         onChange={handleChange}
                         className="w-full h-12 px-4 rounded-xl border border-slate-200 bg-slate-50 text-secondary placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all" 
                         placeholder="you@example.com"
-                      />
-                    </label>
-
-                    {/* Phone */}
-                    <label className="block space-y-2">
-                      <span className="text-sm font-semibold text-slate-700">
-                        Phone Number <span className="text-slate-400 font-normal">(Optional)</span>
-                      </span>
-                      <input 
-                        name="phone"
-                        type="tel"
-                        value={formData.phone}
-                        onChange={handleChange}
-                        className="w-full h-12 px-4 rounded-xl border border-slate-200 bg-slate-50 text-secondary placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary transition-all" 
-                        placeholder="+91 90000 00000"
                       />
                     </label>
                   </div>

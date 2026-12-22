@@ -167,7 +167,7 @@ const Offers: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-lg font-bold text-secondary">Exam Support</h3>
-                <p className="text-secondary/70 text-sm mt-1">24/7 priority support for all users.</p>
+                <p className="text-secondary/70 text-sm mt-1">Priority email support for all users.</p>
               </div>
             </div>
           </div>

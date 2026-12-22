@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getBundle, getNotes } from '../services/notesService';
 import { createOrder, verifyPayment, checkAccess, validateCoupon } from '../services/paymentService';
 import authService from '../services/authService';
+import { rememberCurrentPage } from '../services/postLoginRedirect';
 
 declare global {
   interface Window {
@@ -103,6 +104,7 @@ const BundleView: React.FC = () => {
 
   const handleBuy = async () => {
     if (!isAuthenticated) {
+      rememberCurrentPage();
       navigate('/auth');
       return;
     }
@@ -184,6 +186,7 @@ const handleApplyCoupon = async () => {
     setCouponLoading(true);
     try {
      if (!isAuthenticated) {
+        rememberCurrentPage();
         navigate('/auth');
         return;
       }

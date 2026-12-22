@@ -144,7 +144,7 @@ Steps (the ones marked "you" need your accounts and secrets):
 4. Search Console: add the property and submit `https://selfwinner.com/sitemap.xml`.
 5. Write real, original posts. AdSense reviewers expect useful content.
 6. AdSense: add the site, request review. After approval set `VITE_ADSENSE_CLIENT` and `VITE_ADSENSE_SLOT`, check `/ads.txt`, and consider Google's certified consent platform (then retire or adapt the built-in banner).
-7. Review the draft privacy text and the contact addresses. The footer phone number (+91 1234567890) is a placeholder that still needs a real value or removal.
+7. Review the draft privacy text and the contact addresses.
 ## Notes
 
 - Creator role: not implemented. Only `user` and `admin` roles exist.

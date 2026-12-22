@@ -1,4 +1,4 @@
-﻿import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -28,7 +28,7 @@ describe('unverifiable claims', () => {
 
 describe('privacy section (draft text)', () => {
   const legal = readFileSync(join(root, 'pages/Legal.tsx'), 'utf8');
-  it.each(['AdSense', 'cookies', 'https://adssettings.google.com', 'https://www.aboutads.info', 'Cookie settings', 'support@selfwinner.com', 'Razorpay'])(
+  it.each(['AdSense', 'cookies', 'https://adssettings.google.com', 'https://www.aboutads.info', 'Cookie settings', 'solobhavishya@gmail.com', 'Razorpay'])(
     'mentions %s',
     (text) => expect(legal).toContain(text)
   );

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { rememberCurrentPage } from './postLoginRedirect';
 
 // Backend API URL
 // VITE_API_URL is the backend origin (for example https://api.example.com). A production build without it
@@ -33,7 +34,7 @@ api.interceptors.request.use(
 );
 
 // Login, signup (OTP) and Google sign-in report their own 401/400 errors to the form.
-const AUTH_FORM_ROUTES = /^\/(auth\/login|auth\/google|otp\/)/;
+const AUTH_FORM_ROUTES = /^\/(auth\/login|auth\/google|auth\/logout|otp\/)/;
 
 // True when a 401 means the stored session expired: the request carried a token and was not
 // one of the sign-in routes, whose errors belong to the form.
@@ -54,6 +55,7 @@ api.interceptors.response.use(
       // The session is no longer valid: clear it and go to the sign-in page.
       localStorage.removeItem('token');
       localStorage.removeItem('user');
+      rememberCurrentPage();
       window.location.href = '/auth';
     }
     return Promise.reject(error);

@@ -1,6 +1,7 @@
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import React, { useEffect, useState } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
 import authService from './services/authService';
+import { saveReturnTo, peekReturnTo } from './services/postLoginRedirect';
 
 // Import pages
 import Layout from './components/Layout';
@@ -33,9 +34,20 @@ const seo = (pageKey: string, element: React.ReactElement) => (
   </>
 );
 
+// Sends an anonymous visitor to sign in and remembers the page they wanted.
+const ToAuth: React.FC<{ remember: boolean }> = ({ remember }) => {
+  const { pathname, search, hash } = useLocation();
+  useEffect(() => {
+    if (remember) saveReturnTo(pathname + search + hash);
+  }, [remember, pathname, search, hash]);
+  return <Navigate to="/auth" replace />;
+};
 // Wrapper component to conditionally show Layout
 export function AppRoutes() {
   const location = useLocation();
+  const navigate = useNavigate();
+  // True while a logout is in progress, so the guards do not remember the page the user just left.
+  const loggingOut = useRef(false);
   const [user, setUser] = useState<any>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -44,6 +56,9 @@ export function AppRoutes() {
   // Check if current route is the PDF viewer
   const isPDFViewerRoute = location.pathname.startsWith('/viewer/');
 
+  useEffect(() => {
+    if (location.pathname === '/') loggingOut.current = false;
+  }, [location.pathname]);
   useEffect(() => {
     checkAuth();
     
@@ -80,6 +95,14 @@ export function AppRoutes() {
     }
   };
 
+  // Storage is cleared before the first await, so the auth check below takes the signed-out branch
+  // and state is reset before the landing page renders.
+  const handleLogout = async () => {
+    loggingOut.current = true;
+    authService.logout();
+    await checkAuth();
+    navigate('/');
+  };
   // Public routes render at once so crawlers and the prerender see real content. Only the
   // routes that depend on the session wait for the auth check, behind this loader.
   const loader = (
@@ -96,7 +119,7 @@ export function AppRoutes() {
         <Route 
           path="/viewer/:id" 
           element={
-            guarded(isAuthenticated ? <SecurePDFViewer /> : <Navigate to="/auth" replace />)
+            guarded(isAuthenticated ? <SecurePDFViewer /> : <ToAuth remember={!loggingOut.current} />)
           } 
         />
       </Routes>
@@ -111,15 +134,24 @@ export function AppRoutes() {
       <Route 
         path="/auth" 
         element={
-          seo('auth', guarded(isAuthenticated ? <Navigate to="/dashboard" replace /> : <AuthForm onLoginSuccess={checkAuth} />))
+          seo('auth', guarded(isAuthenticated ? <Navigate to={peekReturnTo() ?? '/dashboard'} replace /> : <AuthForm onLoginSuccess={checkAuth} />))
         } 
       />
 
       {/* 2. MAIN ROUTES (Wrapped in Layout) 
         All these pages will have Navbar & Footer
       */}
-      <Route path="/" element={<Layout user={user} onAuthChange={checkAuth} />}>
-        <Route index element={seo('home', <Home user={user} />)} />
+      <Route path="/" element={<Layout user={user} onAuthChange={checkAuth} onLogout={handleLogout} />}>
+        <Route
+          index
+          element={
+            loading && authService.isAuthenticated()
+              ? loader
+              : isAuthenticated && user
+                ? <Navigate to="/dashboard" replace />
+                : seo('home', <Home user={user} />)
+          }
+        />
         <Route path="how-it-works" element={seo('howItWorks', <HowItWorks />)} />
         <Route path="offers" element={seo('offers', <Offers />)} />
         <Route path="faq" element={seo('faq', <FAQ />)} />
@@ -136,32 +168,32 @@ export function AppRoutes() {
         <Route 
           path="dashboard" 
           element={
-            seo('dashboard', guarded(isAuthenticated && user ? <Dashboard user={user} setUser={setUser} /> : <Navigate to="/auth" replace />))
+            seo('dashboard', guarded(isAuthenticated && user ? <Dashboard user={user} setUser={setUser} /> : <ToAuth remember={!loggingOut.current} />))
           } 
         />
         <Route 
           path="profile-setup" 
           element={
-            seo('profileSetup', guarded(isAuthenticated && user ? <ProfileSetup user={user} setUser={setUser} /> : <Navigate to="/auth" replace />))
+            seo('profileSetup', guarded(isAuthenticated && user ? <ProfileSetup user={user} setUser={setUser} /> : <ToAuth remember={!loggingOut.current} />))
           } 
         />
         <Route 
           path="notes/:id" 
           element={
-            seo('noteView', guarded(isAuthenticated ? <NoteView /> : <Navigate to="/auth" replace />))
+            seo('noteView', guarded(isAuthenticated ? <NoteView /> : <ToAuth remember={!loggingOut.current} />))
           } 
         />
         <Route 
           path="bundles/:id" 
           element={
-            seo('bundleView', guarded(isAuthenticated ? <BundleView /> : <Navigate to="/auth" replace />))
+            seo('bundleView', guarded(isAuthenticated ? <BundleView /> : <ToAuth remember={!loggingOut.current} />))
           } 
         />
         
         <Route 
           path="admin" 
           element={
-            seo('admin', guarded(isAuthenticated && isAdmin && user ? <Admin /> : <Navigate to="/" replace />))
+            seo('admin', guarded(isAuthenticated && isAdmin && user ? <Admin onLogout={handleLogout} /> : <Navigate to="/" replace />))
           } 
         />
         

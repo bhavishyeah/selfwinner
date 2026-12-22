@@ -69,13 +69,16 @@ class AuthService {
 
 
   async logout(): Promise<void> {
+    // Clear the session before the first await so callers that re-read storage see a signed-out state.
+    const token = localStorage.getItem('token');
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
     try {
-      await api.post('/auth/logout');
+      await api.post('/auth/logout', undefined, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
     } catch (error) {
       console.error('Logout error:', error);
-    } finally {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
     }
   }
 

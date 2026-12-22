@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getNote, getBundles, getNotePDFUrl } from '../services/notesService';
 import { checkAccess } from '../services/paymentService';
 import authService from '../services/authService';
+import { rememberCurrentPage } from '../services/postLoginRedirect';
 import { jwtDecode } from 'jwt-decode';
 import { computeRenderGeometry } from '../services/pdfRenderGeometry';
 import ViewerWatermark from '../components/ViewerWatermark';
@@ -243,6 +244,7 @@ const SecurePDFViewer: React.FC = () => {
 
   const loadNote = async () => {
     if (!id || !user || !token) {
+      rememberCurrentPage();
       navigate('/auth');
       return;
     }

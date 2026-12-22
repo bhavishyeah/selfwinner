@@ -2,11 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { API_ORIGIN } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import authService from '../services/authService';
+import { resolvePostLoginTarget } from '../services/postLoginRedirect';
 import axios from 'axios';
 import CardSwap, { Card } from '../components/CardSwap/CardSwap';
 
 interface AuthFormProps {
-  onLoginSuccess?: () => void;
+  onLoginSuccess?: () => void | Promise<void>;
 }
 
 const AuthForm: React.FC<AuthFormProps> = ({ onLoginSuccess }) => {
@@ -42,11 +43,10 @@ const AuthForm: React.FC<AuthFormProps> = ({ onLoginSuccess }) => {
     setOtp('');
   };
 
-  const finishSignIn = (user: { role?: string }, isNewUser: boolean) => {
-    if (onLoginSuccess) onLoginSuccess();
-    if (user.role === 'admin') navigate('/admin');
-    else if (isNewUser) navigate('/profile-setup');
-    else navigate('/dashboard');
+  const finishSignIn = async (user: { role?: string }, isNewUser: boolean) => {
+    // Wait for the auth state to update, or a guarded destination would bounce back to /auth.
+    if (onLoginSuccess) await onLoginSuccess();
+    navigate(resolvePostLoginTarget(user, isNewUser), { replace: true });
   };
 
   const readError = (err: any, fallback: string) => {
@@ -61,7 +61,7 @@ const AuthForm: React.FC<AuthFormProps> = ({ onLoginSuccess }) => {
     setLoading(true);
     try {
       const result = await authService.login({ email, password });
-      if (result.success) finishSignIn(result.user, false);
+      if (result.success) await finishSignIn(result.user, false);
     } catch (err: any) {
       setError(readError(err, 'Login failed'));
     } finally {
@@ -96,7 +96,7 @@ const AuthForm: React.FC<AuthFormProps> = ({ onLoginSuccess }) => {
     setLoading(true);
     try {
       const result = await authService.verifyOtp(email, otp.trim());
-      if (result.success) finishSignIn(result.user, true);
+      if (result.success) await finishSignIn(result.user, true);
     } catch (err: any) {
       setError(readError(err, 'Verification failed'));
     } finally {
@@ -129,13 +129,12 @@ const result = await axios.post(`${API_ORIGIN}/api/auth/google/callback`, {
         localStorage.setItem('user', JSON.stringify(result.data.user));
                 setSuccess('Signed in successfully with Google!');
         if (onLoginSuccess) onLoginSuccess();
+        const target = resolvePostLoginTarget(result.data.user, !!result.data.user.isNewUser);
         setTimeout(() => {
-          if (result.data.user.role === 'admin') {
-            window.location.href = '/admin';
-          } else if (result.data.user.isNewUser) {
-            navigate('/profile-setup');
+          if (result.data.user.role !== 'admin' && result.data.user.isNewUser) {
+            navigate(target);
           } else {
-            window.location.href = '/dashboard';
+            window.location.href = target;
           }
         }, 300);
       }

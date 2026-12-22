@@ -198,7 +198,7 @@ const Legal: React.FC = () => {
                     <div className="flex flex-col gap-2">
                       <h3 className="font-bold text-secondary">Contact</h3>
                       <p>
-                        For privacy questions or deletion requests, write to <a href="mailto:support@selfwinner.com" className="font-semibold text-primary underline">support@selfwinner.com</a>.
+                        For privacy questions or deletion requests, write to <a href="mailto:solobhavishya@gmail.com" className="font-semibold text-primary underline">solobhavishya@gmail.com</a>.
                       </p>
                     </div>
                   </div>
