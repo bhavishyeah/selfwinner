@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { User, Purchase } from '../types';
 import { getPurchases } from '../services/paymentService';
 import { getUserProfile, updateUserProfile } from '../services/authService';
+import { getRecentlyViewed } from '../services/notesService';
 import { useNavigate } from 'react-router-dom';
 
 interface DashboardProps {
@@ -18,6 +19,7 @@ interface LibraryNote {
 const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
     const navigate = useNavigate();
     const [purchases, setPurchases] = useState<Purchase[]>([]);
+    const [recent, setRecent] = useState<LibraryNote[]>([]);
     const [editMode, setEditMode] = useState(false);
     const [saveError, setSaveError] = useState('');
     const stored: any = user.profile || {};
@@ -35,8 +37,9 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
 
     useEffect(() => {
         const load = async () => {
-            const [p, saved] = await Promise.all([getPurchases(), getUserProfile()]);
+            const [p, saved, viewed] = await Promise.all([getPurchases(), getUserProfile(), getRecentlyViewed().catch(() => [])]);
             setPurchases(p as unknown as Purchase[]);
+            setRecent((viewed || []).map((n: any) => ({ id: n.id || n._id, title: n.title, subject: n.subject })));
             if (saved) {
                 setProfile({
                     college: saved.college || '',
@@ -87,6 +90,37 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
         if (p.itemType === 'note') addNote(p.itemId);
         else if (p.itemType === 'bundle') (p.itemId?.notes || []).forEach(addNote);
     });
+    const renderRows = (notes: LibraryNote[]) => (
+        <div className="space-y-4">
+            {notes.map(note => (
+                <div key={note.id} className="flex items-center justify-between p-5 bg-white border border-gray-100 rounded-xl hover:shadow-md hover:border-blue-100 transition-all duration-300 group">
+                    <div className="flex items-center space-x-5">
+                        <div className="w-12 h-12 bg-red-50 text-red-500 rounded-xl flex items-center justify-center text-lg group-hover:bg-red-100 transition-colors">
+                            <i className="fas fa-file-pdf"></i>
+                        </div>
+                        <div>
+                            <h4 className="font-bold text-gray-900 group-hover:text-primary transition-colors">{note.title}</h4>
+                            <p className="text-xs text-gray-500 font-medium">{note.subject}</p>
+                        </div>
+                    </div>
+                    <button
+                        onClick={() => navigate(`/notes/${note.id}`)}
+                        className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary-dark shadow-sm shadow-blue-500/20"
+                    >
+                        Open
+                    </button>
+                </div>
+            ))}
+        </div>
+    );
+    const recentCard = (
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
+            <h2 className="text-xl font-bold text-gray-900 mb-6 flex items-center">
+                <i className="fas fa-clock text-primary mr-3"></i> Recently viewed
+            </h2>
+            {renderRows(recent)}
+        </div>
+    );
     return (
         <div className="max-w-7xl mx-auto px-4 py-12">
             <h1 className="text-3xl font-bold text-gray-900 mb-8">Student Dashboard</h1>
@@ -156,10 +190,14 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
                 <div className="lg:col-span-2">
                     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
                         <h2 className="text-xl font-bold text-gray-900 mb-6 flex items-center">
-                            <i className="fas fa-book text-primary mr-3"></i> My Library
+                            {purchasedNotes.length === 0 && recent.length > 0
+                                ? <><i className="fas fa-clock text-primary mr-3"></i> Recently viewed</>
+                                : <><i className="fas fa-book text-primary mr-3"></i> My Library</>}
                         </h2>
                         
-                        {purchasedNotes.length === 0 ? (
+                        {purchasedNotes.length === 0 && recent.length > 0 ? (
+                            renderRows(recent)
+                        ) : purchasedNotes.length === 0 ? (
                             <div className="text-center py-12 bg-gray-50 rounded-xl border border-dashed border-gray-200">
                                 <div className="text-gray-300 text-4xl mb-3"><i className="fas fa-folder-open"></i></div>
                                 <p className="text-gray-500 mb-4 font-medium">Your library is empty.</p>
@@ -168,29 +206,10 @@ const Dashboard: React.FC<DashboardProps> = ({ user, setUser }) => {
                                 </button>
                             </div>
                         ) : (
-                            <div className="space-y-4">
-                                {purchasedNotes.map(note => (
-                                    <div key={note.id} className="flex items-center justify-between p-5 bg-white border border-gray-100 rounded-xl hover:shadow-md hover:border-blue-100 transition-all duration-300 group">
-                                        <div className="flex items-center space-x-5">
-                                            <div className="w-12 h-12 bg-red-50 text-red-500 rounded-xl flex items-center justify-center text-lg group-hover:bg-red-100 transition-colors">
-                                                <i className="fas fa-file-pdf"></i>
-                                            </div>
-                                            <div>
-                                                <h4 className="font-bold text-gray-900 group-hover:text-primary transition-colors">{note.title}</h4>
-                                                <p className="text-xs text-gray-500 font-medium">{note.subject}</p>
-                                            </div>
-                                        </div>
-                                        <button 
-                                            onClick={() => navigate(`/notes/${note.id}`)}
-                                            className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary-dark shadow-sm shadow-blue-500/20"
-                                        >
-                                            Open
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
+                            renderRows(purchasedNotes)
                         )}
                     </div>
+                    {purchasedNotes.length > 0 && recent.length > 0 && <div className="mt-8">{recentCard}</div>}
                 </div>
             </div>
         </div>

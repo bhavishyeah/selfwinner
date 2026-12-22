@@ -2,7 +2,7 @@
 // notes table. pdf_path is read only by getPdfPathById(); no mapper outputs it.
 const { isUuid, toNumber, run, escapeLike, str, buildSet, invalidInput, inTransaction, toInet } = require('./_shared');
 const PUBLIC_SELECT = `n.id, n.title, n.description, n.college, n.course, n.semester, n.subject, n.price,
-  n.status, n.featured, n.views, n.purchases, n.uploaded_by, u.name as uploader_name,
+  n.status, n.featured, n.views, n.purchases, n.readers, n.uploaded_by, u.name as uploader_name,
   n.created_at, n.updated_at`;
 const ADMIN_SELECT = `${PUBLIC_SELECT}, n.rejected_reason, n.last_edited_by, n.last_edited_at, u.email as uploader_email`;
 const FROM = 'from notes n left join users u on u.id = n.uploaded_by';
@@ -27,6 +27,7 @@ const toPublicNote = (row) =>
     featured: row.featured,
     views: row.views,
     purchases: row.purchases,
+    readers: row.readers,
     uploadedBy: row.uploaded_by ? { id: row.uploaded_by, name: row.uploader_name } : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
@@ -204,20 +205,38 @@ const deleteWithCleanup = (id, client) =>
     return { status: 'deleted', pdfPath: found.rows[0].pdf_path };
   });
 // Notes a user can open: free notes, directly purchased notes and notes in purchased bundles.
-const listAccessibleForUser = async (userId, client) => {
-  if (!isUuid(userId)) return [];
-  const { rows } = await run(client)(
-    `select ${PUBLIC_SELECT} ${FROM}
-      where n.status in ${PUBLISHED_SQL} and (n.price = 0
+const ACCESSIBLE_SQL = `(n.price = 0
          or n.id in (select p.note_id from purchases p
                       where p.user_id = $1 and p.status = 'completed' and p.note_id is not null)
          or n.id in (select bn.note_id from bundle_notes bn
                        join purchases p on p.bundle_id = bn.bundle_id
-                      where p.user_id = $1 and p.status = 'completed'))
+                      where p.user_id = $1 and p.status = 'completed'))`;
+const listAccessibleForUser = async (userId, client) => {
+  if (!isUuid(userId)) return [];
+  const { rows } = await run(client)(
+    `select ${PUBLIC_SELECT} ${FROM}
+      where n.status in ${PUBLISHED_SQL} and ${ACCESSIBLE_SQL}
       order by n.created_at desc, n.id`,
     [userId]
   );
   return rows.map(toPublicNote);
+};
+// The user's most recently opened published notes, one row per note, newest first. Notes the user can
+// no longer open are dropped (same rule as entitlement.hasAccess). Uses view_logs_user_viewed_idx.
+const listRecentlyViewedForUser = async (userId, { limit = 8 } = {}, client) => {
+  if (!isUuid(userId)) return [];
+  const lim = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 24) : 8;
+  const { rows } = await run(client)(
+    `select ${PUBLIC_SELECT}, v.last_viewed
+       from (select note_id, max(viewed_at) as last_viewed from view_logs where user_id = $1 group by note_id) v
+       join notes n on n.id = v.note_id
+       left join users u on u.id = n.uploaded_by
+      where n.status in ${PUBLISHED_SQL} and ${ACCESSIBLE_SQL}
+      order by v.last_viewed desc, n.id
+      limit $2`,
+    [userId, lim]
+  );
+  return rows.map((row) => ({ ...toPublicNote(row), lastViewedAt: row.last_viewed }));
 };
 const listAdmin = async ({ search, status, page = 1, limit = 25 } = {}, client) => {
   const where = [];
@@ -273,6 +292,7 @@ module.exports = {
   countActiveByIds,
   getPdfPathById,
   listAccessibleForUser,
+  listRecentlyViewedForUser,
   listAdmin,
   counts
 };

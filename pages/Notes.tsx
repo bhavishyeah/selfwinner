@@ -18,6 +18,7 @@ interface Note {
   hasAccess?: boolean;
   views: number;
   purchases: number;
+  readers?: number;
 }
 
 type SortOption = 'newest' | 'price-low' | 'price-high';
@@ -242,7 +243,11 @@ const Notes: React.FC = () => {
 
                         <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-500">
                           <span><i className="fas fa-eye mr-1 text-slate-400" /> {note.views} views</span>
-                          <span><i className="fas fa-shopping-cart mr-1 text-slate-400" /> {note.purchases} purchases</span>
+                          {note.price === 0 ? (
+                            <span><i className="fas fa-book-reader mr-1 text-slate-400" /> {note.readers ?? 0} {note.readers === 1 ? 'reader' : 'readers'}</span>
+                          ) : (
+                            <span><i className="fas fa-shopping-cart mr-1 text-slate-400" /> {note.purchases} purchases</span>
+                          )}
                         </div>
 
                         <button

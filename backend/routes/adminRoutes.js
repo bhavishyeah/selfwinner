@@ -20,6 +20,9 @@ refundTransaction,
 getAdminNotifications,
   getAdminAuditLogs,
   exportAdminAuditLogsCsv,
+  getUsage,
+  getUsageForNote,
+  exportUsageCsv,
   updateAdminNotification
 } = require('../controllers/adminController');
 
@@ -88,5 +91,9 @@ router.get('/audit-logs', getAdminAuditLogs);
 // @route   GET /api/admin/audit-logs/export
 router.get('/audit-logs/export', exportAdminAuditLogsCsv);
 
+// @route   GET /api/admin/usage, /usage/export, /usage/notes/:id/users
+router.get('/usage', getUsage);
+router.get('/usage/export', exportUsageCsv);
+router.get('/usage/notes/:id/users', getUsageForNote);
 // @route   PATCH /api/admin/notifications/:id
 router.patch('/notifications/:id', updateAdminNotification);

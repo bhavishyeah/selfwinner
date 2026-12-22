@@ -24,6 +24,7 @@ vi.mock('../../services/api', () => {
   };
 });
 vi.mock('../../services/notesService', () => ({
+  getRecentlyViewed: vi.fn(async () => []),
   getNote: vi.fn(async () => note),
   getBundles: vi.fn(async () => []),
   getNotes: vi.fn(async () => ({ notes: [], total: 0, pages: 1 }))

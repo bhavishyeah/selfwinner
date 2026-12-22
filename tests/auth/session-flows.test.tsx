@@ -36,6 +36,7 @@ vi.mock('../../services/api', () => {
   };
 });
 vi.mock('../../services/notesService', () => ({
+  getRecentlyViewed: vi.fn(async () => []),
   getNote: vi.fn(async () => ({ _id: 'n1', title: 'Calculus Notes', course: 'BSc', college: 'C', semester: 2, price: 100, views: 1, purchases: 0, description: 'd' })),
   getBundles: vi.fn(async () => []),
   getBundle: vi.fn(async () => ({ _id: 'b1', title: 'Bundle', notes: [], price: 1 })),

@@ -23,6 +23,8 @@ const APP_TABLES = [
   'coupon_items',
   'coupon_redemptions',
   'coupons',
+  'note_readers',
+  'note_usage_daily',
   'notes',
   'notifications',
   'otps',
@@ -339,6 +341,25 @@ describe('constraints', () => {
     expect(post.rows[0].cover_media_id).toBe(null);
   });
 
+  it('note_readers and note_usage_daily: defaults, unique pairs, limits, cascade', async () => {
+    const userId = await insertUser(db);
+    const noteId = await insertNote(db, userId);
+    const first = await db.query('select readers from notes where id = $1', [noteId]);
+    expect(first.rows[0].readers).toBe(0);
+    expect(await attempt(db, 'update notes set readers = -1 where id = $1', [noteId])).toBe('23514');
+    const reader = 'insert into note_readers (note_id, user_id) values ($1, $2)';
+    expect(await attempt(db, reader, [noteId, userId])).toBe(null);
+    expect(await attempt(db, reader, [noteId, userId])).toBe('23505');
+    const usage = 'insert into note_usage_daily (user_id, note_id, day, seconds, bytes_served) values ($1, $2, $3, $4, $5)';
+    expect(await attempt(db, usage, [userId, noteId, '2025-01-01', 10, 5])).toBe(null);
+    expect(await attempt(db, usage, [userId, noteId, '2025-01-01', 10, 5])).toBe('23505');
+    expect(await attempt(db, usage, [userId, noteId, '2025-01-02', -1, 5])).toBe('23514');
+    expect(await attempt(db, usage, [userId, noteId, '2025-01-02', 86401, 5])).toBe('23514');
+    expect(await attempt(db, usage, [userId, noteId, '2025-01-02', 1, -5])).toBe('23514');
+    await db.query('delete from notes where id = $1', [noteId]);
+    const left = await db.query('select (select count(*) from note_readers)::int as r, (select count(*) from note_usage_daily)::int as u');
+    expect(left.rows[0]).toEqual({ r: 0, u: 0 });
+  });
   it('updated_at is refreshed on update', async () => {
     const userId = await insertUser(db);
     // Without the trigger the explicit old value would be kept.

@@ -230,7 +230,11 @@ let access = await checkAccess('note', id);
                 <div className="rounded-xl border border-blue-200/20 bg-white/5 p-3 text-sm text-blue-100"><i className="fas fa-university mr-2 text-cyan-300" />{note.college}</div>
                 <div className="rounded-xl border border-blue-200/20 bg-white/5 p-3 text-sm text-blue-100"><i className="fas fa-calendar-alt mr-2 text-cyan-300" />Semester {note.semester}</div>
                 <div className="rounded-xl border border-blue-200/20 bg-white/5 p-3 text-sm text-blue-100"><i className="fas fa-eye mr-2 text-cyan-300" />{note.views} views</div>
-                <div className="rounded-xl border border-blue-200/20 bg-white/5 p-3 text-sm text-blue-100"><i className="fas fa-shopping-cart mr-2 text-cyan-300" />{note.purchases} purchases</div>
+                <div className="rounded-xl border border-blue-200/20 bg-white/5 p-3 text-sm text-blue-100">{note.price === 0 ? (
+                  <><i className="fas fa-book-reader mr-2 text-cyan-300" />{note.readers ?? 0} {note.readers === 1 ? 'reader' : 'readers'}</>
+                ) : (
+                  <><i className="fas fa-shopping-cart mr-2 text-cyan-300" />{note.purchases} purchases</>
+                )}</div>
               </div>
             
 

@@ -192,6 +192,16 @@ class NotesService {
     }
   }
 
+  async getRecentlyViewed(): Promise<Note[]> {
+    try {
+      const response = await api.get('/viewer/recently-viewed');
+      return response.data.notes || [];
+    } catch (error) {
+      console.error('Get recently viewed error:', error);
+      return [];
+    }
+  }
+
   async searchNotes(query: string): Promise<Note[]> {
     return this.getNotes({ search: query });
   }
@@ -219,6 +229,7 @@ export const createBundle = (data: Partial<Bundle>) => notesService.createBundle
 export const updateBundle = (id: string, data: Partial<Bundle>) => notesService.updateBundle(id, data);
 export const deleteBundle = (id: string) => notesService.deleteBundle(id);
 export const getAccessibleNotes = () => notesService.getAccessibleNotes();
+export const getRecentlyViewed = () => notesService.getRecentlyViewed();
 export const getNotePDFUrl = (id: string) => notesService.getNotePDFUrl(id);
 export const searchNotes = (query: string) => notesService.searchNotes(query);
 export const filterNotes = (filters: NoteFilters) => notesService.filterNotes(filters);

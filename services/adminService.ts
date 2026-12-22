@@ -81,3 +81,16 @@ export const updateAdminNotification = async (id: string, payload: Record<string
   const { data } = await api.patch(`/admin/notifications/${id}`, payload);
   return data?.notification;
 };
+export const getAdminUsage = async (params: { from?: string; to?: string; sort?: string; dir?: string }) => {
+  const { data } = await api.get('/admin/usage', { params });
+  return data;
+};
+export const getAdminUsageForNote = async (id: string, params: { from?: string; to?: string }) => {
+  const { data } = await api.get(`/admin/usage/notes/${id}/users`, { params });
+  return data?.users || [];
+};
+// Authenticated download; returns the CSV blob.
+export const exportAdminUsageCsv = async (params: { from?: string; to?: string }): Promise<Blob> => {
+  const { data } = await api.get('/admin/usage/export', { params, responseType: 'blob' });
+  return data;
+};

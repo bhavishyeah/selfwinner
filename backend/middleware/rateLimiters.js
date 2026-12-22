@@ -41,6 +41,13 @@ const blogWriteLimiter = make({
   message: tooMany,
   keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
 });
+// Screen time heartbeats: about 3 a minute while reading, plus flushes; keyed per user.
+const heartbeatLimiter = make({
+  windowMs: MINUTE,
+  limit: 12,
+  message: tooMany,
+  keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
+});
 const viewerStreamLimiter = make({ windowMs: 15 * MINUTE, limit: 300, message: tooMany });
 
 module.exports = {
@@ -53,5 +60,6 @@ module.exports = {
   contactLimiter,
   viewerTokenLimiter,
   viewerStreamLimiter,
+  heartbeatLimiter,
   blogWriteLimiter
 };

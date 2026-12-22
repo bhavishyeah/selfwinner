@@ -36,6 +36,7 @@ export interface Note {
   featured?: boolean;
   views?: number;
   purchases?: number;
+  readers?: number;
   hasAccess?: boolean;
   createdAt?: string;
   // Only used by the old card components that are removed in task 5.14

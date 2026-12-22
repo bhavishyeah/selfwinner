@@ -19,7 +19,7 @@ const { ensureBucket, serviceClient, bucketName, blogBucketName, BLOG_BUCKET_OPT
 
 const APP_TABLES = [
   'admin_audit_logs', 'blog_media', 'blog_posts', 'bundle_notes', 'bundles', 'contact_messages', 'coupon_items',
-  'coupon_redemptions', 'coupons', 'notes', 'notifications', 'otps', 'profiles',
+  'coupon_redemptions', 'coupons', 'note_readers', 'note_usage_daily', 'notes', 'notifications', 'otps', 'profiles',
   'purchases', 'settings', 'users', 'view_logs'
 ];
 

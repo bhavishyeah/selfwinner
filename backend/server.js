@@ -17,6 +17,7 @@ const app = require('./app');
 const { connectDB } = require('./config/db');
 const { redact } = require('./db/pgConfig');
 const otpRepo = require('./repositories/otpRepo');
+const usageRepo = require('./repositories/usageRepo');
 
 const PORT = process.env.PORT || 5000;
 connectDB()
@@ -31,6 +32,10 @@ connectDB()
     setInterval(() => {
       otpRepo.deleteExpired().catch((err) => console.error('OTP cleanup failed:', err.code || err.name));
     }, 10 * 60 * 1000).unref();
+    // Per-user daily usage rows are kept for 180 days.
+    const sweepUsage = () => usageRepo.deleteOlderThan(180).catch((err) => console.error('Usage cleanup failed:', err.code || err.name));
+    sweepUsage();
+    setInterval(sweepUsage, 24 * 60 * 60 * 1000).unref();
   })
   .catch((error) => {
     // A failed database connection is fatal at startup. The message never contains the connection string.

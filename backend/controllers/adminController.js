@@ -6,6 +6,7 @@ const purchaseRepo = require('../repositories/purchaseRepo');
 const settingsRepo = require('../repositories/settingsRepo');
 const notificationRepo = require('../repositories/notificationRepo');
 const auditRepo = require('../repositories/auditRepo');
+const usageRepo = require('../repositories/usageRepo');
 const { withTransaction } = require('../config/db');
 const { respondDbError } = require('../utils/dbErrors');
 const { logAdminAction } = require('../utils/auditLog');
@@ -594,5 +595,61 @@ exports.updateAdminNotification = async (req, res) => {
     res.status(200).json({ success: true, notification });
   } catch (error) {
     fail(res, error, 'Update notification');
+  }
+};
+// Usage reports. Dates are YYYY-MM-DD (Asia/Kolkata days, the same day the usage rows are keyed by);
+// the default range is the last 30 days and the span is at most 366 days.
+const ymd = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
+const parseDay = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const d = new Date(`${value}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value ? null : d;
+};
+const usageRange = (query) => {
+  const to = query.to === undefined || query.to === '' ? ymd(new Date()) : query.to;
+  const from = query.from === undefined || query.from === '' ? ymd(new Date(parseDay(to) ? parseDay(to).getTime() - 29 * 86400000 : Date.now())) : query.from;
+  const a = parseDay(from);
+  const b = parseDay(to);
+  if (!a || !b || a > b || (b - a) / 86400000 > 366) throw new Reject(400, 'Invalid date range');
+  return { from, to };
+};
+exports.getUsage = async (req, res) => {
+  try {
+    const { from, to } = usageRange(req.query);
+    const sort = typeof req.query.sort === 'string' ? req.query.sort : undefined;
+    const dir = typeof req.query.dir === 'string' ? req.query.dir : undefined;
+    const [totals, notes] = await Promise.all([usageRepo.summary({ from, to }), usageRepo.notesReport({ from, to, sort, dir })]);
+    res.status(200).json({ success: true, period: { from, to }, totals, notes });
+  } catch (error) {
+    fail(res, error, 'Get usage');
+  }
+};
+exports.getUsageForNote = async (req, res) => {
+  try {
+    const { from, to } = usageRange(req.query);
+    const users = await usageRepo.usersForNote({ noteId: req.params.id, from, to });
+    res.status(200).json({ success: true, period: { from, to }, users });
+  } catch (error) {
+    fail(res, error, 'Get note usage');
+  }
+};
+exports.exportUsageCsv = async (req, res) => {
+  try {
+    const { from, to } = usageRange(req.query);
+    const rows = await usageRepo.exportRows({ from, to });
+    await logAdminAction(req, 'USAGE_EXPORTED', { type: 'usage', id: `${from}..${to}` }, { from, to });
+    const header = ['from', 'to', 'noteTitle', 'userEmail', 'userName', 'seconds', 'bytesServed', 'pdfRequests', 'lastViewed']
+      .map(csvField)
+      .join(',');
+    const lines = rows.map((r) =>
+      [from, to, r.title, r.email, r.name, r.seconds, r.bytes, r.pdfRequests, r.lastViewed ? new Date(r.lastViewed).toISOString() : '']
+        .map(csvField)
+        .join(',')
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="usage.csv"');
+    res.status(200).send([header, ...lines].join('\n') + '\n');
+  } catch (error) {
+    fail(res, error, 'Export usage');
   }
 };

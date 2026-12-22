@@ -152,7 +152,7 @@ const Legal: React.FC = () => {
                       </h3>
                       <ul className="list-disc pl-6 space-y-2 text-secondary/70 text-sm leading-relaxed marker:text-primary">
                         <li><strong>Account Info:</strong> Name, email address, and profile preferences.</li>
-                        <li><strong>Usage Data:</strong> Course progress, quiz scores, and interaction logs.</li>
+                        <li><strong>Usage Data:</strong> Course progress, quiz scores, and interaction logs. We also record how long a signed-in user views a note and how much data each document request uses.</li>
                         <li><strong>Technical Data:</strong> IP address, browser type for security monitoring.</li>
                       </ul>
                     </div>
@@ -174,7 +174,7 @@ const Legal: React.FC = () => {
                     <div className="flex flex-col gap-2">
                       <h3 className="font-bold text-secondary">Information we collect</h3>
                       <p>
-                        Account and profile details you give us (name, email address, profile preferences), purchase records for notes and bundles, messages you send through the contact form, and technical data such as IP address and browser type, which we use for security and to keep the service running. Payments are handled by Razorpay, sign-in with Google is handled by Google, and email delivery uses Resend. These providers process data under their own privacy policies. We do not store card details.
+                        Account and profile details you give us (name, email address, profile preferences), purchase records for notes and bundles, messages you send through the contact form, and technical data such as IP address and browser type, which we use for security and to keep the service running. While a signed-in user has a note open in the viewer we record how long the note is viewed and how much data the document request uses, per user, note and day. We use this for usage and cost control and to see which notes are read. It is not sold and not used for ad targeting. Payments are handled by Razorpay, sign-in with Google is handled by Google, and email delivery uses Resend. These providers process data under their own privacy policies. We do not store card details.
                       </p>
                     </div>
                     <div className="flex flex-col gap-2">

@@ -7,6 +7,7 @@ import { rememberCurrentPage } from '../services/postLoginRedirect';
 import { jwtDecode } from 'jwt-decode';
 import { computeRenderGeometry } from '../services/pdfRenderGeometry';
 import ViewerWatermark from '../components/ViewerWatermark';
+import { createScreenTimeTracker, sendHeartbeat } from '../services/screenTime';
 
 const TAMPER_MESSAGE = 'This viewer was closed because the page was modified.';
 
@@ -113,6 +114,14 @@ const SecurePDFViewer: React.FC = () => {
   useEffect(() => {
     if (totalPages > 0 && !error) renderPage(currentPage);
   }, [totalPages, currentPage, scale, rotation, dpr, loading, error]);
+
+  // Screen time: counts only visible, active time and reports it in small beats.
+  useEffect(() => {
+    if (totalPages === 0 || error || !id) return;
+    const tracker = createScreenTimeTracker({ send: (seconds) => sendHeartbeat(id, seconds) });
+    tracker.start();
+    return () => tracker.stop();
+  }, [totalPages, error, id]);
 
   // Tamper check: the second watermark and the canvas must stay in the page and visible.
   useEffect(() => {
