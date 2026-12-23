@@ -48,6 +48,13 @@ const heartbeatLimiter = make({
   message: tooMany,
   keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
 });
+// Admin direct note uploads (signed upload URL and finalize), keyed per admin user.
+const noteUploadLimiter = make({
+  windowMs: 15 * MINUTE,
+  limit: 60,
+  message: tooMany,
+  keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
+});
 const viewerStreamLimiter = make({ windowMs: 15 * MINUTE, limit: 300, message: tooMany });
 
 module.exports = {
@@ -61,5 +68,6 @@ module.exports = {
   viewerTokenLimiter,
   viewerStreamLimiter,
   heartbeatLimiter,
-  blogWriteLimiter
+  blogWriteLimiter,
+  noteUploadLimiter
 };

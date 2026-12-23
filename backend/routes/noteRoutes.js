@@ -3,14 +3,24 @@ const router = express.Router();
 const { protect, optionalAuth } = require('../middleware/authMiddleware');
 const { admin } = require('../middleware/adminMiddleware');
 const { uploadSingle, handleUploadError } = require('../middleware/uploadMiddleware');
+const { startNoteUpload, logUploadStage, errorCode } = require('../utils/uploadLog');
+
+// A rejected or broken multipart body is logged, then answered as before.
+const handleNoteUploadError = (err, req, res, next) => {
+  logUploadStage(req, 'failed', { failed_stage: 'parse', code: errorCode(err) });
+  handleUploadError(err, req, res, next);
+};
 const {
   getAllNotes,
   getNote,
   uploadNote,
+  createUploadUrl,
+  finalizeUpload,
   updateNote,
   deleteNote,
   checkAccess
 } = require('../controllers/noteController');
+const { noteUploadLimiter } = require('../middleware/rateLimiters');
 
 // @route   GET /api/notes
 // @desc    Get all notes with filters
@@ -25,7 +35,17 @@ router.get('/:id', optionalAuth, getNote);
 // @route   POST /api/notes
 // @desc    Upload new note
 // @access  Private (Admin only)
-router.post('/', protect, admin, uploadSingle, handleUploadError, uploadNote);
+router.post('/', protect, admin, startNoteUpload, uploadSingle, handleNoteUploadError, uploadNote);
+
+// @route   POST /api/notes/upload-url
+// @desc    Direct upload: one-time signed Storage upload URL for a new note PDF
+// @access  Private (Admin only)
+router.post('/upload-url', protect, admin, noteUploadLimiter, createUploadUrl);
+
+// @route   POST /api/notes/finalize
+// @desc    Direct upload: check the uploaded PDF and create the note
+// @access  Private (Admin only)
+router.post('/finalize', protect, admin, noteUploadLimiter, finalizeUpload);
 
 // @route   PUT /api/notes/:id
 // @desc    Update note

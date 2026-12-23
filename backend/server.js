@@ -22,12 +22,15 @@ const usageRepo = require('./repositories/usageRepo');
 const PORT = process.env.PORT || 5000;
 connectDB()
   .then(() => {
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
       // Only whether the secrets are set is logged, never their values.
       console.log('SUPABASE_SERVICE_ROLE_KEY: set');
       console.log('DATABASE_URL: set');
     });
+    // Node's default (5 min to receive a whole request) cuts off a 50 MB PDF sent over a link
+    // slower than about 1.4 Mbit/s. Headers still have to arrive within headersTimeout (60 s).
+    server.requestTimeout = 15 * 60 * 1000;
     // Expired signup OTPs are also deleted on every send; this sweeps the rest.
     setInterval(() => {
       otpRepo.deleteExpired().catch((err) => console.error('OTP cleanup failed:', err.code || err.name));

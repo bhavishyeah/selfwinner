@@ -83,4 +83,4 @@ const handleUploadError = (err, req, res, next) => {
   next();
 };
 
-module.exports = { uploadSingle, uploadImage, detectImageType, MAX_IMAGE_BYTES, handleUploadError };
+module.exports = { uploadSingle, uploadImage, detectImageType, MAX_PDF_BYTES, MAX_IMAGE_BYTES, handleUploadError };

@@ -12,4 +12,13 @@ const getSupabase = () => {
   }
   return client;
 };
-module.exports = { getSupabase };
+// A one-off service-role client whose requests are cancelled by `signal` (bounded storage uploads).
+const getSupabaseWithSignal = (signal) =>
+  createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: (input, init = {}) =>
+        fetch(input, { ...init, signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal })
+    }
+  });
+module.exports = { getSupabase, getSupabaseWithSignal };

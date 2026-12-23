@@ -1,6 +1,6 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import authService from '../services/authService';
-import { uploadNote, deleteNote } from '../services/notesService';
+import { uploadNote, uploadNoteDirect, deleteNote, DIRECT_UPLOAD_MIN_BYTES, MAX_NOTE_PDF_BYTES, type UploadProgress } from '../services/notesService';
 import {
   getAdminStats,
   getAdminUsers,
@@ -24,6 +24,8 @@ import {
 import AdminUsage from './admin/AdminUsage';
 // Loaded on demand so the blog editor (TipTap) is not part of the main bundle.
 const AdminBlog = React.lazy(() => import('./admin/AdminBlog'));
+
+const formatMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
 
 type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'notifications' | 'audit' | 'blog' | 'usage';
 
@@ -64,6 +66,8 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
   const [uploadForm, setUploadForm] = useState({ title: '', description: '', college: '', course: '', semester: '', subject: '', price: '', file: null as File | null });
   const [uploadMessage, setUploadMessage] = useState('');
   const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const uploadAbort = useRef<AbortController | null>(null);
 
   const isAdmin = authService.isAdmin();
   const currentUserId = authService.getStoredUser()?.id;
@@ -201,28 +205,58 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                 {activeSection === 'upload' && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 max-w-3xl">
                     <h3 className="text-lg font-semibold mb-4">Upload New Note</h3>
-                    {uploadMessage && <div className={`mb-3 rounded-lg px-3 py-2 text-sm ${uploadMessage.includes('✅') ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>{uploadMessage}</div>}
+                    {uploadMessage && <div role={uploadMessage.includes('✅') ? 'status' : 'alert'} className={`mb-3 rounded-lg px-3 py-2 text-sm ${uploadMessage.includes('✅') ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>{uploadMessage}</div>}
+                    {uploadLoading && uploadProgress && (
+                      <div className="mb-3" data-testid="upload-progress">
+                        <div className="h-2 w-full overflow-hidden rounded bg-slate-100">
+                          <div className="h-2 bg-purple-600 transition-all" style={{ width: `${uploadProgress.total ? Math.min(100, Math.round((uploadProgress.loaded / uploadProgress.total) * 100)) : 0}%` }} />
+                        </div>
+                        <p className="mt-1 text-xs text-slate-600">
+                          {uploadProgress.sent
+                            ? 'File sent. Waiting for the server to save the note...'
+                            : `Sending ${formatMb(uploadProgress.loaded)} of ${formatMb(uploadProgress.total)} MB (${uploadProgress.total ? Math.round((uploadProgress.loaded / uploadProgress.total) * 100) : 0}%)`}
+                        </p>
+                      </div>
+                    )}
                     <form className="space-y-3" onSubmit={async (e) => {
                       e.preventDefault();
+                      if (uploadForm.file && uploadForm.file.size > MAX_NOTE_PDF_BYTES) {
+                        setUploadMessage('❌ File too large. Maximum size is 50MB');
+                        return;
+                      }
+                      const abort = new AbortController();
+                      uploadAbort.current = abort;
                       setUploadLoading(true);
                       setUploadMessage('');
+                      setUploadProgress(null);
                       try {
-                        const fd = new FormData();
-                        fd.append('title', uploadForm.title);
-                        fd.append('description', uploadForm.description);
-                        fd.append('college', uploadForm.college);
-                        fd.append('course', uploadForm.course);
-                        fd.append('semester', uploadForm.semester);
-                        fd.append('subject', uploadForm.subject);
-                        fd.append('price', uploadForm.price);
-                        if (uploadForm.file) fd.append('pdf', uploadForm.file);
-                        await uploadNote(fd);
+                        const fields: Record<string, string> = {
+                          title: uploadForm.title,
+                          description: uploadForm.description,
+                          college: uploadForm.college,
+                          course: uploadForm.course,
+                          semester: uploadForm.semester,
+                          subject: uploadForm.subject,
+                          price: uploadForm.price
+                        };
+                        const options = { onProgress: setUploadProgress, signal: abort.signal };
+                        if (uploadForm.file && uploadForm.file.size > DIRECT_UPLOAD_MIN_BYTES) {
+                          // Large file: straight to storage, then the server checks it and creates the note.
+                          await uploadNoteDirect(fields, uploadForm.file, options);
+                        } else {
+                          const fd = new FormData();
+                          for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+                          if (uploadForm.file) fd.append('pdf', uploadForm.file);
+                          await uploadNote(fd, options);
+                        }
                         setUploadMessage('✅ Note uploaded successfully');
                         setUploadForm({ title: '', description: '', college: '', course: '', semester: '', subject: '', price: '', file: null });
                       } catch (err: any) {
-                        setUploadMessage('❌ ' + (err?.response?.data?.message || 'Upload failed'));
+                        setUploadMessage('❌ ' + (err?.userMessage || err?.response?.data?.message || 'Upload failed'));
                       } finally {
+                        uploadAbort.current = null;
                         setUploadLoading(false);
+                        setUploadProgress(null);
                       }
                     }}>
                       <input className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Title" value={uploadForm.title} onChange={(e) => setUploadForm({ ...uploadForm, title: e.target.value })} required />
@@ -235,7 +269,12 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                         <input type="number" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Price" value={uploadForm.price} onChange={(e) => setUploadForm({ ...uploadForm, price: e.target.value })} required />
                         <input type="file" accept="application/pdf" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" onChange={(e) => setUploadForm({ ...uploadForm, file: e.target.files?.[0] || null })} required />
                       </div>
-                      <button disabled={uploadLoading} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{uploadLoading ? 'Uploading...' : 'Upload Note'}</button>
+                      <div className="flex items-center gap-2">
+                        <button disabled={uploadLoading} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{uploadLoading ? 'Uploading...' : 'Upload Note'}</button>
+                        {uploadLoading && (
+                          <button type="button" onClick={() => uploadAbort.current?.abort()} className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">Cancel upload</button>
+                        )}
+                      </div>
                     </form>
                   </div>
                 )}
