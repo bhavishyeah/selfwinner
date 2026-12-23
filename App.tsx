@@ -25,6 +25,7 @@ import BlogPost from './pages/BlogPost';
 import SecurePDFViewer from './pages/SecurePDFViewer';
 import NotFound from './pages/NotFound';
 import Seo from './components/Seo';
+import ScrollManager from './components/ScrollManager';
 
 // Sets the title, description, canonical and robots tags for a route.
 const seo = (pageKey: string, element: React.ReactElement) => (
@@ -206,6 +207,7 @@ export function AppRoutes() {
 function App() {
   return (
     <Router>
+      <ScrollManager />
       <AppRoutes />
     </Router>
   );

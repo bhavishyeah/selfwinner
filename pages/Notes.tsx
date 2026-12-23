@@ -63,7 +63,7 @@ const Notes: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900 overflow-x-clip">
       {/* Light Background Gradients */}
       <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_15%_20%,rgba(59,130,246,0.07),transparent_35%),radial-gradient(circle_at_80%_0%,rgba(96,165,250,0.07),transparent_35%),linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)]" />
 

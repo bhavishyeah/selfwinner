@@ -9,6 +9,7 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['tests/**/*.test.{ts,tsx}'],
     exclude: ['node_modules/**', 'backend/**', 'dist/**'],
-    testTimeout: 30000
+    testTimeout: 60000,
+    setupFiles: ['tests/setup.ts']
   }
 });

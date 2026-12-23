@@ -1,7 +1,8 @@
 import AnnouncementBanner from './AnnouncementBanner';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import Header from './Header';
 import Footer from './Footer';
+import { showsFooter } from './footerRoutes';
 import ConsentBanner from './ConsentBanner';
 
 interface LayoutProps {
@@ -11,9 +12,10 @@ interface LayoutProps {
 }
 
 const Layout: React.FC<LayoutProps> = ({ user, onLogout }) => {
+  const { pathname } = useLocation();
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-app flex flex-col">
       <AnnouncementBanner />
       <Header user={user} onLogout={onLogout} />
       
@@ -21,7 +23,7 @@ const Layout: React.FC<LayoutProps> = ({ user, onLogout }) => {
         <Outlet />
       </main>
       
-      <Footer signedIn={!!user} />
+      {showsFooter(pathname) && <Footer signedIn={!!user} />}
       <ConsentBanner />
     </div>
   );

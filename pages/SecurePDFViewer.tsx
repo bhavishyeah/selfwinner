@@ -53,6 +53,8 @@ const SecurePDFViewer: React.FC = () => {
   const unmountedRef = useRef(false);
   const renderedRef = useRef(false);
   const printingRef = useRef(false);
+  const userZoomedRef = useRef(false);
+  const fitRef = useRef<() => void>(() => {});
 
   const user = authService.getStoredUser();
   const token = authService.getToken();
@@ -101,7 +103,11 @@ const SecurePDFViewer: React.FC = () => {
     let timer: any;
     const onResize = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => setDpr(window.devicePixelRatio || 1), 200);
+      timer = setTimeout(() => {
+        setDpr(window.devicePixelRatio || 1);
+        // Phones: keep the page fitted to the width after a rotation, unless the reader zoomed by hand.
+        if (window.innerWidth < 640 && !userZoomedRef.current) fitRef.current();
+      }, 200);
     };
     window.addEventListener('resize', onResize);
     return () => {
@@ -114,6 +120,21 @@ const SecurePDFViewer: React.FC = () => {
   useEffect(() => {
     if (totalPages > 0 && !error) renderPage(currentPage);
   }, [totalPages, currentPage, scale, rotation, dpr, loading, error]);
+
+  // Phones open fitted to the width of the screen (the reader can still zoom).
+  useEffect(() => {
+    if (totalPages > 0 && !error && !loading && window.innerWidth < 640 && !userZoomedRef.current) fitRef.current();
+  }, [totalPages, error, loading]);
+
+  // iPhone safe areas: let the viewer reach the screen edges; the toolbar and status bar pad with env(safe-area-inset-*).
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="viewport"]');
+    const previous = meta?.getAttribute('content');
+    if (meta && previous && !previous.includes('viewport-fit')) meta.setAttribute('content', `${previous}, viewport-fit=cover`);
+    return () => {
+      if (meta && previous != null) meta.setAttribute('content', previous);
+    };
+  }, []);
 
   // Screen time: counts only visible, active time and reports it in small beats.
   useEffect(() => {
@@ -437,7 +458,8 @@ let access = await checkAccess('note', id);
   };
   const fitToWidth = () => {
     if (containerRef.current && pdfDocRef.current) {
-      const containerWidth = containerRef.current.clientWidth - 40;
+      // Container padding is 16 px per side on phones (p-2) and 32 px from sm up (p-4), plus a little slack.
+      const containerWidth = containerRef.current.clientWidth - (window.innerWidth < 640 ? 18 : 40);
       pdfDocRef.current.getPage(currentPage).then((page: any) => {
         const viewport = page.getViewport({ scale: 1, rotation });
         const newScale = containerWidth / viewport.width;
@@ -446,9 +468,11 @@ let access = await checkAccess('note', id);
     }
   };
 
+  fitRef.current = fitToWidth;
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#323639] flex items-center justify-center">
+      <div className="min-h-app bg-[#323639] flex items-center justify-center px-4">
         <div className="text-white text-xl">Loading PDF...</div>
       </div>
     );
@@ -456,7 +480,7 @@ let access = await checkAccess('note', id);
 
   if (!hasAccess) {
     return (
-      <div className="min-h-screen bg-[#323639] flex items-center justify-center">
+      <div className="min-h-app bg-[#323639] flex items-center justify-center px-4">
         <div className="text-center text-white">
           <div className="text-6xl mb-4">🔒</div>
           <h1 className="text-2xl font-bold mb-4">Access Denied</h1>
@@ -470,7 +494,7 @@ let access = await checkAccess('note', id);
 
   if (error) {
     return (
-      <div className="min-h-screen bg-[#323639] flex items-center justify-center">
+      <div className="min-h-app bg-[#323639] flex items-center justify-center px-4">
         <div className="text-center text-white">
           <h1 className="text-2xl font-bold mb-4">{error}</h1>
           <button onClick={() => navigate('/notes')} className="bg-[#5f6368] hover:bg-[#6e7175] text-white px-6 py-3 rounded">
@@ -482,33 +506,33 @@ let access = await checkAccess('note', id);
   }
 
   return (
-    <div className="min-h-screen bg-[#323639] flex flex-col" style={{ userSelect: 'none' }}>
-      {/* Chrome-Style Toolbar */}
-      <div className="bg-[#323639] shadow-lg">
-        <div className="flex items-center justify-between px-4 py-2">
+    <div className="h-app w-full max-w-full overflow-hidden bg-[#323639] flex flex-col" style={{ userSelect: 'none' }}>
+      {/* Chrome-Style Toolbar. Two rows on phones (title and tools, then pages and zoom), one row from 640 px. */}
+      <div className="bg-[#323639] shadow-lg flex-shrink-0 pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 px-2 py-1 sm:flex sm:justify-between sm:px-4 sm:py-2">
           {/* Left Section */}
-          <div className="flex items-center space-x-2">
+          <div className="col-start-1 row-start-1 flex min-w-0 items-center space-x-1 sm:space-x-2">
             <button 
               onClick={() => { window.close(); navigate('/notes'); }}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
+              className="w-9 h-9 sm:w-10 sm:h-10 flex-shrink-0 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
               title="Close"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
               </svg>
             </button>
-            <div className="h-8 w-px bg-[#5f6368]"></div>
-            <div className="text-[#e8eaed] text-sm font-medium truncate max-w-[200px]">
+            <div className="h-8 w-px flex-shrink-0 bg-[#5f6368]"></div>
+            <div className="min-w-0 text-[#e8eaed] text-sm font-medium truncate sm:max-w-[200px]">
               {note?.title}
             </div>
           </div>
 
           {/* Center Section - Page Navigation */}
-          <div className="flex items-center space-x-2">
+          <div className="col-start-1 row-start-2 flex items-center space-x-1 sm:space-x-2">
             <button 
               onClick={() => changePage(currentPage - 1)}
               disabled={currentPage === 1}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
               title="Previous page"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -524,7 +548,7 @@ let access = await checkAccess('note', id);
                   const page = parseInt(e.target.value);
                   if (!isNaN(page)) changePage(page);
                 }}
-                className="w-12 bg-[#5f6368] text-center rounded px-1 py-1 outline-none"
+                className="w-11 sm:w-12 bg-[#5f6368] text-center rounded px-1 py-1 outline-none"
                 min="1"
                 max={totalPages}
               />
@@ -535,7 +559,7 @@ let access = await checkAccess('note', id);
             <button 
               onClick={() => changePage(currentPage + 1)}
               disabled={currentPage === totalPages}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
               title="Next page"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -544,11 +568,12 @@ let access = await checkAccess('note', id);
             </button>
           </div>
 
-          {/* Right Section - Zoom & Tools */}
-          <div className="flex items-center space-x-1">
+          {/* Right Section - Zoom & Tools (separate grid cells on phones) */}
+          <div className="contents sm:flex sm:items-center sm:space-x-1">
+            <div className="col-start-2 row-start-2 flex items-center space-x-0.5 sm:space-x-1">
             <button 
-              onClick={() => changeScale(scale - 0.25)}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
+              onClick={() => { userZoomedRef.current = true; changeScale(scale - 0.25); }}
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
               title="Zoom out"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -557,13 +582,13 @@ let access = await checkAccess('note', id);
               </svg>
             </button>
             
-            <div className="px-2 py-1 bg-[#5f6368] text-[#e8eaed] text-sm rounded min-w-[60px] text-center">
+            <div className="px-1.5 sm:px-2 py-1 bg-[#5f6368] text-[#e8eaed] text-sm rounded min-w-[46px] sm:min-w-[60px] text-center">
               {Math.round(scale * 100)}%
             </div>
             
             <button 
-              onClick={() => changeScale(scale + 0.25)}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
+              onClick={() => { userZoomedRef.current = true; changeScale(scale + 0.25); }}
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
               title="Zoom in"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -572,11 +597,12 @@ let access = await checkAccess('note', id);
               </svg>
             </button>
 
-            <div className="h-8 w-px bg-[#5f6368] mx-1"></div>
-
+            </div>
+            <div className="h-8 w-px bg-[#5f6368] mx-1 hidden sm:block"></div>
+            <div className="col-start-2 row-start-1 flex items-center space-x-0.5 sm:space-x-1">
             <button 
-              onClick={fitToWidth}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
+              onClick={() => { userZoomedRef.current = false; fitToWidth(); }}
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
               title="Fit to width"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
@@ -586,13 +612,14 @@ let access = await checkAccess('note', id);
 
             <button 
               onClick={() => changeRotation(rotation + 90)}
-              className="w-10 h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition"
               title="Rotate clockwise"
             >
               <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
                 <path d="M15.55 5.55L11 1v3.07C7.06 4.56 4 7.92 4 12s3.05 7.44 7 7.93v-2.02c-2.84-.48-5-2.94-5-5.91s2.16-5.43 5-5.91V10l4.55-4.45zM19.93 11c-.17-1.39-.72-2.73-1.62-3.89l-1.42 1.42c.54.75.88 1.6 1.02 2.47h2.02zM13 17.9v2.02c1.39-.17 2.74-.71 3.9-1.61l-1.44-1.44c-.75.54-1.59.89-2.46 1.03zm3.89-2.42l1.42 1.41c.9-1.16 1.45-2.5 1.62-3.89h-2.02c-.14.87-.48 1.72-1.02 2.48z"/>
               </svg>
             </button>
+            </div>
           </div>
         </div>
       </div>
@@ -600,7 +627,7 @@ let access = await checkAccess('note', id);
       {/* PDF Canvas */}
       <div 
         ref={containerRef}
-        className="flex-1 overflow-auto bg-[#525659] flex items-start justify-center p-4"
+        className="flex-1 min-h-0 min-w-0 overflow-auto overscroll-contain bg-[#525659] flex items-start justify-center p-2 sm:p-4"
       >
         <div className="relative max-w-full min-w-0" style={{ lineHeight: 0 }}>
           <canvas 
@@ -617,18 +644,18 @@ let access = await checkAccess('note', id);
       </div>
 
       {/* Status Bar */}
-      <div className="bg-[#323639] border-t border-[#5f6368] px-4 py-2 flex items-center justify-between text-xs text-[#9aa0a6]">
-        <div className="flex items-center space-x-3">
-          <span className="flex items-center">
+      <div className="bg-[#323639] border-t border-[#5f6368] flex-shrink-0 px-3 sm:px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[#9aa0a6]">
+        <div className="flex min-w-0 max-w-full items-center space-x-2 sm:space-x-3">
+          <span className="flex flex-shrink-0 items-center">
             <svg className="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 24 24">
               <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/>
             </svg>
             Secure View
           </span>
           <span>•</span>
-          <span>{user?.email}</span>
+          <span className="min-w-0 truncate">{user?.email}</span>
         </div>
-        <span>© SelfWinner {new Date().getFullYear()}</span>
+        <span className="flex-shrink-0">© SelfWinner {new Date().getFullYear()}</span>
       </div>
     </div>
   );

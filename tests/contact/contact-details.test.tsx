@@ -33,7 +33,7 @@ describe('Contact page', () => {
     expect(container.querySelector('input[type="tel"]')).toBeNull();
     expect(container.textContent).not.toMatch(/phone/i);
     expect(container.textContent).not.toMatch(/24 x 7/);
-    expect(container.querySelector('a[href="mailto:solobhavishya@gmail.com"]')).not.toBeNull();
+    expect(container.querySelector('a[href="mailto:solo.bhavishya@gmail.com"]')).not.toBeNull();
 
     post.mockResolvedValueOnce({ data: { success: true, message: 'Thanks, sent.' } });
     fireEvent.change(container.querySelector('input[name="name"]')!, { target: { value: 'Asha' } });

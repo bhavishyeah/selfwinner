@@ -125,7 +125,7 @@ const Contact: React.FC = () => {
             <div className="lg:col-span-5 flex flex-col gap-6">
               {/* Email Card */}
               <a 
-                href="mailto:solobhavishya@gmail.com"
+                href="mailto:solo.bhavishya@gmail.com"
                 className="reveal reveal-left group flex items-start gap-5 p-6 rounded-2xl bg-white border border-slate-100 shadow-soft hover:shadow-lg hover:border-primary/30 transition-all duration-300"
               >
                 <div className="size-12 rounded-xl bg-blue-50 text-blue-500 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
@@ -134,7 +134,7 @@ const Contact: React.FC = () => {
                 <div className="flex flex-col">
                   <h3 className="text-lg font-bold text-secondary group-hover:text-primary transition-colors">Email Support</h3>
                   <p className="text-secondary/70 text-sm mb-1">For general inquiries & notes</p>
-                  <span className="text-secondary font-semibold">solobhavishya@gmail.com</span>
+                  <span className="text-secondary font-semibold">solo.bhavishya@gmail.com</span>
                 </div>
                 <div className="ml-auto text-slate-300 group-hover:text-primary transition-colors self-center">
                   <span className="material-symbols-outlined">arrow_forward</span>

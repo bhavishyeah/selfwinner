@@ -348,7 +348,7 @@ const FAQ: React.FC = () => {
                     Chat with Support
                   </button>
                   <button 
-                    onClick={() => window.location.href = 'mailto:solobhavishya@gmail.com'}
+                    onClick={() => window.location.href = 'mailto:solo.bhavishya@gmail.com'}
                     className="flex items-center justify-center gap-2 rounded-xl h-12 px-8 bg-white/10 hover:bg-white/20 text-white font-bold transition-all backdrop-blur-sm border border-white/10"
                   >
                     Email Us

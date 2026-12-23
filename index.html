@@ -15,6 +15,10 @@
         } catch (e) {}
       })();
     </script>
+    <script>
+      // The app restores scroll positions itself (components/ScrollManager.tsx), after the content exists.
+      try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) {}
+    </script>
     <title>SelfWinner</title>
     <!--seo-head-->
     <!-- Add these lines inside <head> -->
@@ -90,6 +94,16 @@
 </head>
   <body class="bg-gray-50 text-gray-900 antialiased">
     <div id="root"><!--app-html--></div>
+    <script>
+      // The prerendered footer holds the build year. Set the current year before first paint.
+      (function () {
+        try {
+          var y = String(new Date().getFullYear());
+          var els = document.querySelectorAll('[data-current-year]');
+          for (var i = 0; i < els.length; i++) els[i].textContent = y;
+        } catch (e) {}
+      })();
+    </script>
   <script type="module" src="/index.tsx"></script>
 </body>
 </html>

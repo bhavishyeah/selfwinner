@@ -164,7 +164,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
   }
 
   return (
-    <div className="h-screen bg-slate-100">
+    <div className="min-h-app lg:h-screen bg-slate-100 max-w-full overflow-x-clip">
       <div className="grid h-full grid-cols-1 lg:grid-cols-[280px_1fr]">
         <aside className="hidden lg:flex flex-col border-r border-slate-200 bg-white p-4">
           <h1 className="text-xl font-bold text-slate-900 mb-4"><i className="fas fa-crown text-purple-600 mr-2" />SelfWinner Admin</h1>
@@ -181,7 +181,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
           </nav>
         </aside>
 
-        <main className="h-full overflow-y-auto">
+        <main className="min-w-0 lg:h-full lg:overflow-y-auto">
           <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur px-4 py-3 sm:px-6">
             <div className="flex items-center justify-between">
               <div>

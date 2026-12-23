@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import authService from '../services/authService';
+import { openSettings } from '../consent/consentStore';
 
 interface HeaderProps {
   user: any;
@@ -197,7 +198,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
             </div>
 
             {/* Desktop Navigation */}
-            <nav className="hidden md:flex items-center gap-1 flex-1" ref={dropdownRef}>
+            <nav className="hidden min-[1100px]:flex items-center gap-1 flex-1" ref={dropdownRef}>
               <button 
                 onClick={() => handleNav(user ? '/dashboard' : '/')}
                 className={`px-4 py-2 rounded-lg font-semibold text-sm transition-all whitespace-nowrap ${isActive(user ? '/dashboard' : '/') ? 'text-blue-600 bg-blue-50' : 'text-gray-700 hover:bg-gray-100'}`}
@@ -232,7 +233,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
             </nav>
 
             {/* Desktop Auth Buttons */}
-            <div className="hidden md:flex items-center gap-2 flex-shrink-0">
+            <div className="hidden min-[1100px]:flex items-center gap-2 flex-shrink-0">
               {user ? (
                 <>
                   {isAdmin && (
@@ -255,7 +256,7 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
             </div>
 
             {/* Mobile Menu Toggle Button */}
-<button onClick={() => setMobileMenuOpen(true)} className="md:hidden p-2 text-gray-700 hover:bg-gray-100 rounded-lg transition-colors hamburger-glow">              <i className="fas fa-bars text-xl"></i>
+<button onClick={() => setMobileMenuOpen(true)} className="min-[1100px]:hidden p-2 text-gray-700 hover:bg-gray-100 rounded-lg transition-colors hamburger-glow">              <i className="fas fa-bars text-xl"></i>
             </button>
           </div>
         </div>
@@ -265,21 +266,21 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
       {/* AESTHETIC FULL SCREEN MOBILE MENU (Updated)    */}
       {/* ============================================== */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-[100] h-screen w-screen bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-hidden font-montserrat">
+        <div className="fixed inset-0 z-[100] h-app w-full max-w-full bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-hidden font-montserrat">
           
           <div 
-            className={`w-full h-full rounded-[40px] flex flex-col relative overflow-hidden border border-white/10 shadow-2xl bg-[radial-gradient(circle_at_top_right,_#140D2E_0%,_#0E0922_40%,_#0A0719_70%,_#060511_100%)] ${isAnimatingOut ? 'animate-menu-out' : 'animate-menu-in'}`}
+            className={`w-full h-full min-h-0 rounded-[28px] sm:rounded-[40px] flex flex-col relative overflow-hidden border border-white/10 shadow-2xl bg-[radial-gradient(circle_at_top_right,_#140D2E_0%,_#0E0922_40%,_#0A0719_70%,_#060511_100%)] ${isAnimatingOut ? 'animate-menu-out' : 'animate-menu-in'}`}
           >
             
             {/* Top Bar */}
-            <div className="flex items-center justify-between p-8 relative z-20 flex-shrink-0">
+            <div className="flex items-center justify-between p-5 sm:p-8 relative z-20 flex-shrink-0">
                 <div className="flex items-center gap-2">
-                    <span className="text-2xl font-bold tracking-tight text-white">SelfWinner<sup className="text-[10px] ml-1">®</sup></span>
+                    <span className="text-xl sm:text-2xl font-bold tracking-tight text-white">SelfWinner<sup className="text-[10px] ml-1">&reg;</sup></span>
                 </div>
                 
                 <button 
                     onClick={closeMobileMenu} 
-                    className="absolute top-5 right-5 flex items-center gap-3 px-5 py-2.5 bg-white/10 rounded-full hover:bg-white/20 transition-all border border-white/5 group z-50"
+                    className="absolute top-3 right-3 sm:top-5 sm:right-5 flex items-center gap-2 sm:gap-3 px-3.5 sm:px-5 py-2 sm:py-2.5 bg-white/10 rounded-full hover:bg-white/20 transition-all border border-white/5 group z-50"
                 >
                     <span className="text-sm font-bold text-white tracking-wide">CLOSE</span>
                     <div className="w-6 h-6 rounded-full bg-white text-black flex items-center justify-center group-hover:scale-110 transition-transform">
@@ -289,8 +290,8 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
             </div>
 
             {/* Main Navigation Content */}
-            <div className="flex-1 overflow-y-auto mobile-scroll px-8 sm:px-12 relative z-10 flex flex-col justify-center">
-                <div className="flex flex-col gap-3 sm:gap-4 py-4">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain mobile-scroll px-5 sm:px-12 relative z-10 flex flex-col">
+                <div className="flex flex-col gap-1.5 min-[380px]:gap-2 sm:gap-4 py-3 my-auto">
                     {mobileNavItems.map((item, idx) => {
                         const isItemActive = isActive(item.path);
                         const isLogout = item.label === 'LOGOUT';
@@ -320,14 +321,14 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
                             <button 
                                 key={item.label} 
                                 onClick={() => handleMobileAction(item)} 
-                                className={`group flex items-center gap-6 text-left transition-all w-full ${animationClass}`}
+                                className={`group flex items-center gap-3 sm:gap-6 text-left transition-all w-full min-w-0 ${animationClass}`}
                                 style={animationStyle}
                             >
-                                <span className={`w-12 flex-shrink-0 text-xs sm:text-sm font-dela transition-colors ${numberClass}`}>
+                                <span className={`w-8 sm:w-12 flex-shrink-0 text-[10px] sm:text-sm font-dela transition-colors ${numberClass}`}>
                                     {String(idx + 1).padStart(2, '0')}
                                 </span>
                                 
-                                <span className={`text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight transition-all uppercase ${textClass}`}>
+                                <span className={`min-w-0 text-xl min-[380px]:text-2xl sm:text-4xl md:text-5xl font-bold tracking-tight transition-all uppercase leading-tight ${textClass}`}>
                                     {item.label}
                                 </span>
                             </button>
@@ -337,18 +338,20 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
             </div>
 
             {/* Bottom Section */}
-            <div className="p-8 sm:p-12 border-t border-white/10 bg-black/20 relative z-10 flex-shrink-0">
-                <div className="flex flex-col gap-4">
-                    <p className="text-xs sm:text-sm font-bold text-gray-400 uppercase tracking-widest leading-relaxed max-w-md">
+            <div className="p-5 sm:p-12 pb-[max(1.25rem,env(safe-area-inset-bottom))] border-t border-white/10 bg-black/20 relative z-10 flex-shrink-0">
+                <div className="flex flex-col gap-3 sm:gap-4">
+                    <p className="text-[11px] sm:text-sm font-bold text-gray-400 uppercase tracking-wider sm:tracking-widest leading-relaxed max-w-md">
                         WHEN THE NOTES ARE <span className="text-transparent bg-clip-text bg-gradient-to-r from-sky-400 to-primary">TOO GOOD</span>,<br/> YOU CAN'T IGNORE THEM.
                     </p>
                     
-                    <div className="flex justify-between items-end">
-                        <div className="text-gray-400 text-xs sm:text-sm font-medium">
-                            solobhavishya@gmail.com
+                    <div className="flex flex-wrap justify-between items-end gap-x-4 gap-y-2">
+                        <div className="min-w-0 break-all text-gray-400 text-xs sm:text-sm font-medium">
+                            solo.bhavishya@gmail.com
                         </div>
-                        
-                        </div>
+                        <button type="button" onClick={() => { openSettings(); closeMobileMenu(); }} className="text-xs sm:text-sm font-medium text-gray-400 underline underline-offset-2 hover:text-white">
+                            Cookie settings
+                        </button>
+                    </div>
                 </div>
             </div>
 

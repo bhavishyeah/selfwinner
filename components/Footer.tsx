@@ -3,6 +3,9 @@ import { Link } from 'react-router-dom';
 import { openSettings } from '../consent/consentStore';
 
 const Footer: React.FC<{ signedIn?: boolean }> = ({ signedIn }) => {
+  // Current year, read when the page renders. The prerendered HTML carries the build year, and an
+  // inline script in index.html corrects it before first paint (see data-current-year).
+  const year = new Date().getFullYear();
   return (
     <footer className="bg-gray-900 text-gray-300 mt-20">
       <div className="max-w-7xl mx-auto px-4 py-12">
@@ -95,7 +98,7 @@ const Footer: React.FC<{ signedIn?: boolean }> = ({ signedIn }) => {
             <ul className="space-y-3 text-sm">
               <li className="flex items-center space-x-2">
                 <i className="fas fa-envelope text-primary"></i>
-                <span>solobhavishya@gmail.com</span>
+                <span className="min-w-0 break-all">solo.bhavishya@gmail.com</span>
               </li>
               <li className="flex items-center space-x-2">
                 <i className="fas fa-map-marker-alt text-primary"></i>
@@ -107,7 +110,7 @@ const Footer: React.FC<{ signedIn?: boolean }> = ({ signedIn }) => {
 
         {/* Bottom Bar */}
         <div className="border-t border-gray-800 mt-8 pt-8 text-center text-sm">
-          <p>&copy; 2024 SelfWinner. All rights reserved.</p>
+          <p>&copy; <span data-current-year>{year}</span> SelfWinner. All rights reserved.</p>
           <p className="mt-2 text-gray-500">
             Made with <i className="fas fa-heart text-red-500"></i> for students
           </p>

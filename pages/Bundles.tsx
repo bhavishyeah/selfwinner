@@ -64,7 +64,7 @@ const Bundles: React.FC = () => {
   };
 
   return (
-  <div className="min-h-screen bg-gradient-to-b from-white via-violet-50/40 to-purple-50/70 py-8 sm:py-12">
+  <div className="min-h-screen overflow-x-clip bg-gradient-to-b from-white via-violet-50/40 to-purple-50/70 py-8 sm:py-12">
      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 relative">
         <div
           className="absolute top-[-50%] lg:right-[-41%] pointer-events-none z-0 hidden md:block"
@@ -78,6 +78,7 @@ const Bundles: React.FC = () => {
             <div>
                 <h1 className="text-3xl font-bold text-slate-900 sm:text-4xl">Note Bundles</h1>
               <p className="mt-2 text-sm text-slate-600 sm:text-base">Save money with complete semester packages in a premium purple style.</p>
+              <p className="mt-2 max-w-2xl text-xs text-slate-500 sm:text-sm">A bundle groups several quality-checked notes for one course or semester at a lower price than buying each note on its own. Pick a bundle, review what it contains, and unlock every note in it with a single payment.</p>
             </div>
           <div className="grid w-full grid-cols-1 gap-3 sm:w-auto sm:grid-cols-2">
               <button

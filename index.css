@@ -200,4 +200,60 @@ html {
         ::-webkit-scrollbar-thumb:hover {
             background: #ff6f00; 
         }
-           
+
+/* ==========================================
+   MOBILE TYPE, VIEWPORT AND OVERFLOW FIXES
+   ========================================== */
+/* Stop mobile browsers from inflating text (Chrome/Android font boosting, iOS Safari landscape). */
+html {
+  -webkit-text-size-adjust: 100%;
+  -moz-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* Never scroll sideways. "clip" does not create a scroll container, so position: sticky keeps working. */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  overflow-wrap: break-word;
+}
+
+/* Dela Gothic One has only one weight. Without this, font-bold / font-extrabold on headings makes the
+   browser fake a bolder, wider copy of an already very wide face. */
+h1, h2, h3, h4, h5, h6,
+.font-heading,
+.font-dela {
+  font-synthesis-weight: none;
+  overflow-wrap: anywhere;
+}
+
+/* Height of the visible screen: 100dvh follows the mobile browser bars, 100vh is the fallback. */
+.h-app {
+  height: 100vh;
+  height: 100dvh;
+}
+.min-h-app {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Anchor targets stay clear of the sticky header. */
+[id] {
+  scroll-margin-top: 4.5rem;
+}
+
+/* Phones (320 to 639 px): the large display sizes were written for desktop and do not shrink,
+   and the wide Dela Gothic One face makes them overflow. These override the Tailwind sizes below sm
+   (unlayered CSS beats the utility layer). */
+@media (max-width: 639px) {
+  .text-7xl { font-size: clamp(1.75rem, 8vw, 2.25rem); }
+  .text-6xl { font-size: clamp(1.75rem, 7.5vw, 2.25rem); }
+  .text-5xl { font-size: clamp(1.625rem, 7vw, 2rem); }
+  .text-4xl { font-size: clamp(1.5rem, 6.2vw, 1.875rem); }
+  .text-3xl { font-size: clamp(1.25rem, 5.4vw, 1.5rem); }
+  .text-2xl { font-size: clamp(1.125rem, 4.8vw, 1.25rem); }
+}
