@@ -17,13 +17,15 @@ const tileFor = (text: string) => {
 interface ViewerWatermarkProps {
   email: string;
   sessionId: string;
+  // 'page' for a page's own layer, 'overlay' for the scroll-area layer; the default keeps the single-page value.
+  kind?: 'true' | 'page' | 'overlay';
 }
 
-const ViewerWatermark = React.forwardRef<HTMLDivElement, ViewerWatermarkProps>(({ email, sessionId }, ref) => (
+const ViewerWatermark = React.forwardRef<HTMLDivElement, ViewerWatermarkProps>(({ email, sessionId, kind = 'true' }, ref) => (
   <div
     ref={ref}
     aria-hidden="true"
-    data-viewer-watermark="true"
+    data-viewer-watermark={kind}
     style={{
       position: 'absolute',
       inset: 0,

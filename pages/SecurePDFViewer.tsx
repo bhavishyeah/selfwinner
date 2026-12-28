@@ -6,7 +6,10 @@ import authService from '../services/authService';
 import { rememberCurrentPage } from '../services/postLoginRedirect';
 import { jwtDecode } from 'jwt-decode';
 import { computeRenderGeometry } from '../services/pdfRenderGeometry';
+import { drawCanvasWatermark } from '../services/pdfWatermark';
+import { isContinuousViewerEnabled } from '../services/viewerConfig';
 import ViewerWatermark from '../components/ViewerWatermark';
+import ContinuousPages, { ContinuousPagesHandle } from '../components/ContinuousPages';
 import { createScreenTimeTracker, sendHeartbeat } from '../services/screenTime';
 
 const TAMPER_MESSAGE = 'This viewer was closed because the page was modified.';
@@ -43,7 +46,12 @@ const SecurePDFViewer: React.FC = () => {
   const [sessionId, setSessionId] = useState('');
   const retriesRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  // Continuous vertical scroll is the default; see services/viewerConfig.ts for the rollback switch.
+  const continuous = isContinuousViewerEnabled();
+  const [docVersion, setDocVersion] = useState(0);
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
+  const pagesRef = useRef<ContinuousPagesHandle>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const pdfDocRef = useRef<any>(null);
   const loadingTaskRef = useRef<any>(null);
@@ -118,7 +126,7 @@ const SecurePDFViewer: React.FC = () => {
 
   // The canvas draws the page; this effect draws it again whenever page, zoom, rotation or pixel ratio change.
   useEffect(() => {
-    if (totalPages > 0 && !error) renderPage(currentPage);
+    if (!continuous && totalPages > 0 && !error) renderPage(currentPage);
   }, [totalPages, currentPage, scale, rotation, dpr, loading, error]);
 
   // Phones open fitted to the width of the screen (the reader can still zoom).
@@ -147,8 +155,79 @@ const SecurePDFViewer: React.FC = () => {
   // Tamper check: the second watermark and the canvas must stay in the page and visible.
   useEffect(() => {
     if (totalPages === 0 || error) return;
+    // Continuous mode: the scroll-area overlay, every page wrapper, each page's own watermark layer and the
+    // canvas of every live page must be present and visible.
+    const layerVisible = (el: Element, ref: DOMRect) => {
+      if (!el.isConnected) return false;
+      const style = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return (
+        style.display !== 'none' &&
+        style.visibility === 'visible' &&
+        parseFloat(style.opacity || '1') >= 0.9 &&
+        r.width >= ref.width * 0.9 &&
+        r.height >= ref.height * 0.9
+      );
+    };
+    const checkContinuous = () => {
+      const scroller = containerRef.current;
+      const area = scroller?.parentElement;
+      let ok = Boolean(scroller && area && scroller.isConnected && area.isConnected);
+      if (ok && scroller && area) {
+        const overlay = Array.from(area.children).find((c) => c.getAttribute('data-viewer-watermark') === 'overlay');
+        ok = Boolean(overlay) && layerVisible(overlay as Element, scroller.getBoundingClientRect());
+        if (ok) {
+          const pages = scroller.querySelectorAll('[data-page]');
+          ok = pages.length === totalPages;
+          for (let i = 0; ok && i < pages.length; i += 1) {
+            const wrapper = pages[i] as HTMLElement;
+            const wrapperStyle = window.getComputedStyle(wrapper);
+            const wrapperRect = wrapper.getBoundingClientRect();
+            const mark = Array.from(wrapper.children).find((c) => c.getAttribute('data-viewer-watermark') === 'page');
+            ok =
+              wrapperStyle.display !== 'none' &&
+              wrapperStyle.visibility === 'visible' &&
+              Boolean(mark) &&
+              layerVisible(mark as Element, wrapperRect);
+            if (ok && wrapper.getAttribute('data-live') === 'true') {
+              const canvas = wrapper.querySelector('canvas');
+              ok = Boolean(canvas && canvas.isConnected);
+            }
+          }
+        }
+      }
+      if (!ok) {
+        releasePdf();
+        document.querySelectorAll('canvas').forEach((c) => {
+          c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+          c.width = 0;
+          c.height = 0;
+        });
+        setError(TAMPER_MESSAGE);
+      }
+    };
+    let lastRun = 0;
+    let pendingRun: any = null;
+    // Canvas resizing while scrolling mutates the DOM constantly; run the observer's check at most every 250 ms.
+    const throttled = () => {
+      const wait = 250 - (Date.now() - lastRun);
+      if (wait <= 0) {
+        lastRun = Date.now();
+        check();
+      } else if (pendingRun === null) {
+        pendingRun = setTimeout(() => {
+          pendingRun = null;
+          lastRun = Date.now();
+          check();
+        }, wait);
+      }
+    };
     const check = () => {
       if (!renderedRef.current || printingRef.current) return;
+      if (continuous) {
+        checkContinuous();
+        return;
+      }
       const overlay = overlayRef.current;
       const canvas = canvasRef.current;
       let ok = Boolean(overlay && canvas && overlay.isConnected && canvas.isConnected);
@@ -173,12 +252,23 @@ const SecurePDFViewer: React.FC = () => {
       }
     };
     const interval = setInterval(check, 1000);
-    const observer = new MutationObserver(check);
-    if (containerRef.current) {
+    const observer = new MutationObserver(continuous ? throttled : check);
+    if (continuous) {
+      const area = containerRef.current?.parentElement;
+      if (area) {
+        observer.observe(area, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class', 'hidden', 'data-viewer-watermark', 'data-page', 'data-live']
+        });
+      }
+    } else if (containerRef.current) {
       observer.observe(containerRef.current, { childList: true, subtree: true, attributes: true });
     }
     return () => {
       clearInterval(interval);
+      clearTimeout(pendingRun);
       observer.disconnect();
     };
   }, [totalPages, error]);
@@ -236,11 +326,13 @@ const SecurePDFViewer: React.FC = () => {
     document.head.appendChild(printStyle);
     const beforePrint = () => {
       printingRef.current = true;
-      if (canvasRef.current) canvasRef.current.style.visibility = 'hidden';
+      if (continuous) document.querySelectorAll('canvas').forEach((c) => ((c as HTMLCanvasElement).style.visibility = 'hidden'));
+      else if (canvasRef.current) canvasRef.current.style.visibility = 'hidden';
     };
     const afterPrint = () => {
       printingRef.current = false;
-      if (canvasRef.current) canvasRef.current.style.visibility = '';
+      if (continuous) document.querySelectorAll('canvas').forEach((c) => ((c as HTMLCanvasElement).style.visibility = ''));
+      else if (canvasRef.current) canvasRef.current.style.visibility = '';
     };
     window.addEventListener('beforeprint', beforePrint);
     window.addEventListener('afterprint', afterPrint);
@@ -347,6 +439,7 @@ let access = await checkAccess('note', id);
         return;
       }
       pdfDocRef.current = pdf;
+      setDocVersion((v) => v + 1);
       setCurrentPage(1);
       setTotalPages(pdf.numPages);
     } catch (err: any) {
@@ -415,22 +508,12 @@ let access = await checkAccess('note', id);
       renderTaskRef.current = null;
       
       // Draw watermark (same look in CSS pixels; the transform maps it onto the sharper bitmap)
-      context.save();
-      context.setTransform(geo.outputScale, 0, 0, geo.outputScale, 0, 0);
-      context.globalAlpha = 0.1;
-      context.font = 'bold 18px Arial';
-      context.fillStyle = '#000000';
-      context.rotate(-30 * Math.PI / 180);
-      
-      const text = `${user?.email} • ${new Date().toLocaleString()}`;
-      const textWidth = context.measureText(text).width;
-      
-      for (let y = -cssViewport.height; y < cssViewport.height * 2; y += 180) {
-        for (let x = -cssViewport.width; x < cssViewport.width * 2; x += textWidth + 80) {
-          context.fillText(text, x, y);
-        }
-      }
-      context.restore();
+      drawCanvasWatermark(context, {
+        outputScale: geo.outputScale,
+        cssWidth: cssViewport.width,
+        cssHeight: cssViewport.height,
+        email: String(user?.email)
+      });
       renderedRef.current = true;
       if (typeof page.cleanup === 'function') page.cleanup();
     } catch (error: any) {
@@ -446,6 +529,17 @@ let access = await checkAccess('note', id);
     if (newPage >= 1 && newPage <= totalPages && newPage !== currentPage) {
       setCurrentPage(newPage);
     }
+  };
+
+  // Previous and Next in continuous mode move one page from where the reader is heading (the pending target while a smooth scroll runs).
+  const stepPage = (delta: number) => {
+    if (!continuous) {
+      changePage(currentPage + delta);
+      return;
+    }
+    const from = pagesRef.current?.getTargetPage() ?? currentPage;
+    const next = from + delta;
+    if (next >= 1 && next <= totalPages) pagesRef.current?.scrollToPage(next, { smooth: true });
   };
 
   const changeScale = (newScale: number) => {
@@ -530,7 +624,7 @@ let access = await checkAccess('note', id);
           {/* Center Section - Page Navigation */}
           <div className="col-start-1 row-start-2 flex items-center space-x-1 sm:space-x-2">
             <button 
-              onClick={() => changePage(currentPage - 1)}
+              onClick={() => stepPage(-1)}
               disabled={currentPage === 1}
               className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
               title="Previous page"
@@ -543,10 +637,19 @@ let access = await checkAccess('note', id);
             <div className="flex items-center space-x-1 text-[#e8eaed] text-sm">
               <input 
                 type="number" 
-                value={currentPage}
+                value={continuous ? pageDraft ?? currentPage : currentPage}
                 onChange={(e) => {
                   const page = parseInt(e.target.value);
+                  if (continuous) {
+                    setPageDraft(e.target.value);
+                    if (!isNaN(page) && page >= 1 && page <= totalPages) pagesRef.current?.scrollToPage(page);
+                    return;
+                  }
                   if (!isNaN(page)) changePage(page);
+                }}
+                onBlur={() => setPageDraft(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setPageDraft(null);
                 }}
                 className="w-11 sm:w-12 bg-[#5f6368] text-center rounded px-1 py-1 outline-none"
                 min="1"
@@ -557,7 +660,7 @@ let access = await checkAccess('note', id);
             </div>
             
             <button 
-              onClick={() => changePage(currentPage + 1)}
+              onClick={() => stepPage(1)}
               disabled={currentPage === totalPages}
               className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
               title="Next page"
@@ -624,7 +727,29 @@ let access = await checkAccess('note', id);
         </div>
       </div>
 
-      {/* PDF Canvas */}
+      {/* PDF pages: one scrolling column in continuous mode, one canvas when the rollback switch is off. */}
+      {continuous ? (
+        totalPages > 0 && pdfDocRef.current ? (
+          <ContinuousPages
+            key={docVersion}
+            ref={pagesRef}
+            pdfDoc={pdfDocRef.current}
+            numPages={totalPages}
+            scale={scale}
+            rotation={rotation}
+            dpr={dpr}
+            email={String(user?.email || '')}
+            sessionId={sessionId}
+            scrollerRef={containerRef}
+            onCurrentPage={setCurrentPage}
+            onPageRendered={() => {
+              renderedRef.current = true;
+            }}
+          />
+        ) : (
+          <div className="flex-1 min-h-0 min-w-0 bg-[#525659]" />
+        )
+      ) : (
       <div 
         ref={containerRef}
         className="flex-1 min-h-0 min-w-0 overflow-auto overscroll-contain bg-[#525659] flex items-start justify-center p-2 sm:p-4"
@@ -642,6 +767,8 @@ let access = await checkAccess('note', id);
           <ViewerWatermark ref={overlayRef} email={user?.email || ''} sessionId={sessionId} />
         </div>
       </div>
+
+      )}
 
       {/* Status Bar */}
       <div className="bg-[#323639] border-t border-[#5f6368] flex-shrink-0 px-3 sm:px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[#9aa0a6]">

@@ -41,6 +41,20 @@ describe('screen time tracker', () => {
     t.stop();
     expect(t.send).toHaveBeenLastCalledWith(5);
   });
+  it('counts scrolling inside an inner scroller (non-bubbling scroll events) as activity', () => {
+    const t = make();
+    const child = document.createElement('div');
+    document.body.appendChild(child);
+    t.start();
+    vi.advanceTimersByTime(59000);
+    child.dispatchEvent(new Event('scroll', { bubbles: false }));
+    vi.advanceTimersByTime(30000);
+    t.stop();
+    // 59 s before the scroll, 30 s after: counting continued past the 60 s idle window
+    const total = t.send.mock.calls.reduce((sum: number, c: any[]) => sum + c[0], 0);
+    expect(total).toBe(89);
+    child.remove();
+  });
   it('flushes on stop, never sends zero and survives send errors', () => {
     const send = vi.fn(() => {
       throw new Error('network');

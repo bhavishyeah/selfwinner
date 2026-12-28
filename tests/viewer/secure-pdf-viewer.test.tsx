@@ -150,13 +150,24 @@ describe('SecurePDFViewer sharp rendering', () => {
     expect(canvasOf().width).toBeGreaterThan(0);
   });
 
-  it('rotate renders with the new rotation and page change renders the requested page', async () => {
+  it('rotate renders with the new rotation and Next page scrolls to page 2 (continuous scroll)', async () => {
     mount();
     await waitForScale(1.2, 1);
     fireEvent.click(screen.getByTitle('Rotate clockwise'));
     await waitFor(() => expect(lastRender().rotation).toBe(90));
+    // All pages are in one scrolling column now, so Next scrolls to page 2 instead of drawing it alone.
+    const scroller = document.querySelector('[data-viewer-scroller]') as HTMLElement;
+    let top = 0;
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => top, set: (v) => (top = v) });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 700 });
+    const scrollTo = vi.fn(({ top: t }: any) => (top = t));
+    (scroller as any).scrollTo = scrollTo;
     fireEvent.click(screen.getByTitle('Next page'));
-    await waitFor(() => expect(lastRender().pageNum).toBe(2));
+    expect(scrollTo).toHaveBeenCalled();
+    // rotated page height 612 x 1.2, desktop gap 12 and padding 16: page 2 starts at 16 + 734.4 + 12
+    expect(scrollTo.mock.calls[0][0].top).toBeCloseTo(734.4 + 12, 3);
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('2'));
     await waitFor(() => expect(pageCleanup).toHaveBeenCalled());
   });
 });

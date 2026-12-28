@@ -47,7 +47,8 @@ export const createScreenTimeTracker = ({ send, now = () => Date.now(), interval
     lastActivity = now();
     tickTimer = setInterval(tick, 1000);
     sendTimer = setInterval(flush, intervalMs);
-    ACTIVITY_EVENTS.forEach((name) => window.addEventListener(name, markActive, { passive: true }));
+    // scroll uses capture: scroll events of an inner scroller (the viewer's page area) do not bubble.
+    ACTIVITY_EVENTS.forEach((name) => window.addEventListener(name, markActive, { passive: true, capture: name === 'scroll' }));
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
   };
@@ -58,7 +59,7 @@ export const createScreenTimeTracker = ({ send, now = () => Date.now(), interval
     if (sendTimer) clearInterval(sendTimer);
     tickTimer = null;
     sendTimer = null;
-    ACTIVITY_EVENTS.forEach((name) => window.removeEventListener(name, markActive));
+    ACTIVITY_EVENTS.forEach((name) => window.removeEventListener(name, markActive, name === 'scroll' ? { capture: true } : undefined));
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('pagehide', onPageHide);
     flush();
