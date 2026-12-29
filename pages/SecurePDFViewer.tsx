@@ -12,6 +12,10 @@ import ViewerWatermark from '../components/ViewerWatermark';
 import ContinuousPages, { ContinuousPagesHandle } from '../components/ContinuousPages';
 import { createScreenTimeTracker, sendHeartbeat } from '../services/screenTime';
 
+// Phones: under 640 px wide, or a touch-first device. The status bar is not rendered there (the watermark layers carry the email).
+const isPhoneViewer = () =>
+  window.innerWidth < 640 || (typeof window.matchMedia === 'function' && Boolean(window.matchMedia('(pointer: coarse)')?.matches));
+
 const TAMPER_MESSAGE = 'This viewer was closed because the page was modified.';
 
 // Short per-session label for the second watermark: the first 8 characters of the viewer token id.
@@ -34,6 +38,12 @@ const SecurePDFViewer: React.FC = () => {
   const [note, setNote] = useState<any>(null);
     const [relatedBundle, setRelatedBundle] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [phone, setPhone] = useState(isPhoneViewer);
+  useEffect(() => {
+    const onResize = () => setPhone(isPhoneViewer());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [hasAccess, setHasAccess] = useState(false);
   const [pdfUrl, setPdfUrl] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -552,7 +562,7 @@ let access = await checkAccess('note', id);
   };
   const fitToWidth = () => {
     if (containerRef.current && pdfDocRef.current) {
-      // Container padding is 16 px per side on phones (p-2) and 32 px from sm up (p-4), plus a little slack.
+      // clientWidth already excludes any scrollbar, so hiding it needs no change here. Container padding is 16 px per side on phones (p-2) and 32 px from sm up (p-4), plus a little slack.
       const containerWidth = containerRef.current.clientWidth - (window.innerWidth < 640 ? 18 : 40);
       pdfDocRef.current.getPage(currentPage).then((page: any) => {
         const viewport = page.getViewport({ scale: 1, rotation });
@@ -752,7 +762,7 @@ let access = await checkAccess('note', id);
       ) : (
       <div 
         ref={containerRef}
-        className="flex-1 min-h-0 min-w-0 overflow-auto overscroll-contain bg-[#525659] flex items-start justify-center p-2 sm:p-4"
+        className="viewer-scroller flex-1 min-h-0 min-w-0 overflow-auto overscroll-contain bg-[#525659] flex items-start justify-center p-2 sm:p-4"
       >
         <div className="relative max-w-full min-w-0" style={{ lineHeight: 0 }}>
           <canvas 
@@ -770,7 +780,8 @@ let access = await checkAccess('note', id);
 
       )}
 
-      {/* Status Bar */}
+      {/* Status Bar: not rendered on phones, where the height goes to the scroll area. */}
+      {!phone && (
       <div className="bg-[#323639] border-t border-[#5f6368] flex-shrink-0 px-3 sm:px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-xs text-[#9aa0a6]">
         <div className="flex min-w-0 max-w-full items-center space-x-2 sm:space-x-3">
           <span className="flex flex-shrink-0 items-center">
@@ -784,6 +795,7 @@ let access = await checkAccess('note', id);
         </div>
         <span className="flex-shrink-0">© SelfWinner {new Date().getFullYear()}</span>
       </div>
+      )}
     </div>
   );
 };

@@ -257,3 +257,8 @@ h1, h2, h3, h4, h5, h6,
   .text-3xl { font-size: clamp(1.25rem, 5.4vw, 1.5rem); }
   .text-2xl { font-size: clamp(1.125rem, 4.8vw, 1.25rem); }
 }
+/* Secure PDF viewer: hide the scroll area's scrollbars on phones and touch devices. Scrolling still works. */
+@media (max-width: 639px), (pointer: coarse) {
+  .viewer-scroller { scrollbar-width: none; -ms-overflow-style: none; }
+  .viewer-scroller::-webkit-scrollbar { display: none; width: 0; height: 0; }
+}

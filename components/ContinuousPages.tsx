@@ -338,8 +338,8 @@ const ContinuousPages = forwardRef<ContinuousPagesHandle, ContinuousPagesProps>(
           ref={scrollerRef}
           data-viewer-scroller
           tabIndex={0}
-          className="flex-1 min-h-0 min-w-0 overflow-auto overscroll-contain bg-[#525659] outline-none"
-          style={{ padding, userSelect: 'none' }}
+          className="viewer-scroller flex-1 min-h-0 min-w-0 overflow-auto overscroll-contain bg-[#525659] outline-none"
+          style={{ padding, paddingBottom: `max(${padding}px, env(safe-area-inset-bottom))`, userSelect: 'none' }}
         >
           <div className="flex flex-col items-center w-max min-w-full" style={{ gap }}>
             {layout.pages.map((box, i) => (
