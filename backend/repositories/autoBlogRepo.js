@@ -5,10 +5,14 @@ const { isUuid, run, buildSet } = require('./_shared');
 
 const IST_TODAY = "(now() at time zone 'Asia/Kolkata')::date";
 const KINDS = ['explainer', 'study_tip', 'subject', 'class10_maths'];
+const NEWS_CATEGORIES = ['ai', 'tech', 'business', 'trends', 'info'];
+const NEWS_KINDS = NEWS_CATEGORIES.map((c) => `news_${c}`);
 const MAX_TOPIC_ATTEMPTS = 2;
+const MAX_NEWS_ATTEMPTS = 2;
+const MAX_RUN_SOURCES = 5;
 const TOPIC_COLUMNS = 'id, title, kind, notes, source, status, attempts, post_id, created_by, created_at, used_at';
 const RUN_COLUMNS =
-  'r.id, r.run_day::text as run_day, r.slot_no, r.trigger, r.status, r.topic_id, r.topic_title, r.kind, r.post_id, r.model, r.error_code, r.error_message, r.started_at, r.finished_at, p.title as post_title, p.slug as post_slug, p.status as post_status';
+  'r.id, r.run_day::text as run_day, r.slot_no, r.trigger, r.status, r.topic_id, r.topic_title, r.kind, r.post_id, r.model, r.error_code, r.error_message, r.started_at, r.finished_at, coalesce(to_jsonb(r) -> \'sources\', \'[]\'::jsonb) as sources, p.title as post_title, p.slug as post_slug, p.status as post_status';
 
 const toSettings = (row) =>
   row
@@ -16,6 +20,8 @@ const toSettings = (row) =>
         paused: row.paused,
         dailyLimit: row.daily_limit,
         suggestTopics: row.suggest_topics,
+        newsKinds: Array.isArray(row.news_kinds) ? row.news_kinds.filter((k) => NEWS_CATEGORIES.includes(k)) : [],
+        newsDailyMax: Number.isInteger(row.news_daily_max) ? row.news_daily_max : 1,
         updatedBy: row.updated_by,
         updatedAt: row.updated_at
       }
@@ -59,7 +65,8 @@ const toRun = (row) =>
         errorCode: row.error_code,
         errorMessage: row.error_message,
         startedAt: row.started_at,
-        finishedAt: row.finished_at
+        finishedAt: row.finished_at,
+        sources: Array.isArray(row.sources) ? row.sources : []
       }
     : null;
 
@@ -68,22 +75,28 @@ const isDay = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test
 /* ---------- settings ---------- */
 const getSettings = async (client) => {
   const { rows } = await run(client)(
-    'select paused, daily_limit, suggest_topics, updated_by, updated_at from auto_blog_settings where id = 1'
+    'select * from auto_blog_settings where id = 1'
   );
   return toSettings(rows[0]);
 };
 
 // Only the fields present change. Returns the new settings.
-const updateSettings = async ({ paused, dailyLimit, suggestTopics, userId } = {}, client) => {
+const updateSettings = async ({ paused, dailyLimit, suggestTopics, newsKinds, newsDailyMax, userId } = {}, client) => {
   const { sets, values } = buildSet(
-    { paused, daily_limit: dailyLimit, suggest_topics: suggestTopics },
-    { paused: 'paused', daily_limit: 'daily_limit', suggest_topics: 'suggest_topics' },
+    { paused, daily_limit: dailyLimit, suggest_topics: suggestTopics, news_kinds: newsKinds, news_daily_max: newsDailyMax },
+    {
+      paused: 'paused',
+      daily_limit: 'daily_limit',
+      suggest_topics: 'suggest_topics',
+      news_kinds: 'news_kinds',
+      news_daily_max: 'news_daily_max'
+    },
     2
   );
   sets.push('updated_by = $1');
   const { rows } = await run(client)(
     `update auto_blog_settings set ${sets.join(', ')} where id = 1
-     returning paused, daily_limit, suggest_topics, updated_by, updated_at`,
+     returning *`,
     [isUuid(userId) ? userId : null, ...values]
   );
   return toSettings(rows[0]);
@@ -205,6 +218,31 @@ const todayStats = async (runDay, client) => {
   };
 };
 
+// News and study counts for the day. A kind like news_% is news; everything else (including null) is study.
+// { studyActive, newsActive, newsByKind, failedStudy, failedNews }
+const todayKindStats = async (runDay, client) => {
+  const { rows } = await run(client)(
+    `with d as (select coalesce($1::date, ${IST_TODAY}) as day)
+     select r.status, coalesce(r.kind, '') as kind, count(*)::int as n
+       from d join auto_blog_runs r on r.run_day = d.day
+      group by r.status, coalesce(r.kind, '')`,
+    [isDay(runDay) ? runDay : null]
+  );
+  const out = { studyActive: 0, newsActive: 0, newsByKind: {}, failedStudy: 0, failedNews: 0 };
+  for (const row of rows) {
+    const news = row.kind.startsWith('news_');
+    if (row.status === 'failed') {
+      if (news) out.failedNews += row.n;
+      else out.failedStudy += row.n;
+    } else if (news) {
+      out.newsActive += row.n;
+      out.newsByKind[row.kind] = (out.newsByKind[row.kind] || 0) + row.n;
+    } else {
+      out.studyActive += row.n;
+    }
+  }
+  return out;
+};
 // Claims the next daily slot. Returns the run, or null when another claimer took the slot (23505).
 const claimRun = async ({ runDay, trigger, model } = {}, client) => {
   try {
@@ -234,6 +272,15 @@ const setRunTopic = async (id, { topicId, topicTitle, kind }, client) => {
   ]);
 };
 
+// Keeps at most 5 sources and only { title, url, outlet }.
+const setRunSources = async (id, sources, client) => {
+  const clean = (Array.isArray(sources) ? sources : []).slice(0, MAX_RUN_SOURCES).map((s) => ({
+    title: String((s && s.title) || '').slice(0, 200),
+    url: String((s && s.url) || '').slice(0, 500),
+    outlet: String((s && s.outlet) || '').slice(0, 80)
+  }));
+  await run(client)('update auto_blog_runs set sources = $2::jsonb where id = $1', [id, JSON.stringify(clean)]);
+};
 const finishRun = async (id, { status, postId, errorCode, errorMessage } = {}, client) => {
   const { rows } = await run(client)(
     `update auto_blog_runs
@@ -280,7 +327,42 @@ const recentTitles = async (limit = 40, client) => {
   return rows.map((r) => r.title);
 };
 
+/* ---------- news items already used or tried ---------- */
+// True when the item must not be drafted: used, tried too often, or a very similar title was seen in the last 14 days.
+const isNewsItemSeen = async ({ itemKey, title }, client) => {
+  const { rows } = await run(client)(
+    `select exists (select 1 from auto_blog_news_seen where item_key = $1 and (status = 'used' or attempts >= $3)) as same_item,
+            exists (select 1 from auto_blog_news_seen
+                     where item_key <> $1 and created_at > now() - interval '14 days' and extensions.similarity(title, $2) >= 0.6) as similar`,
+    [String(itemKey), String(title || ''), MAX_NEWS_ATTEMPTS]
+  );
+  return rows[0].same_item || rows[0].similar;
+};
+// Counts an attempt on the item. A used row is never downgraded.
+const recordNewsAttempt = async ({ itemKey, category, title, url, publishedAt }, client) => {
+  await run(client)(
+    `insert into auto_blog_news_seen (item_key, category, title, url, published_at, status, attempts)
+     values ($1, $2, $3, $4, $5, 'failed', 1)
+     on conflict (item_key) do update
+       set attempts = case when auto_blog_news_seen.status = 'used' then auto_blog_news_seen.attempts else auto_blog_news_seen.attempts + 1 end`,
+    [String(itemKey), category, String(title || '').slice(0, 300), String(url || '').slice(0, 500), publishedAt || null]
+  );
+};
+const releaseNewsAttempt = async (itemKey, client) => {
+  await run(client)(
+    "update auto_blog_news_seen set attempts = greatest(attempts - 1, 0) where item_key = $1 and status <> 'used'",
+    [String(itemKey)]
+  );
+};
+const markNewsUsed = async (itemKey, postId, client) => {
+  await run(client)("update auto_blog_news_seen set status = 'used', post_id = $2 where item_key = $1", [
+    String(itemKey),
+    isUuid(postId) ? postId : null
+  ]);
+};
 module.exports = {
+  NEWS_CATEGORIES,
+  NEWS_KINDS,
   KINDS,
   MAX_TOPIC_ATTEMPTS,
   toSettings,
@@ -299,7 +381,13 @@ module.exports = {
   listRuns,
   getRun,
   todayStats,
+  todayKindStats,
   claimRun,
+  setRunSources,
+  isNewsItemSeen,
+  recordNewsAttempt,
+  releaseNewsAttempt,
+  markNewsUsed,
   setRunTopic,
   finishRun,
   failStaleRuns,

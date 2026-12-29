@@ -94,7 +94,7 @@ const send = async ({ fetchImpl, url, apiKey, payload, timeoutMs }) => {
 };
 
 // Returns the parsed JSON object. Throws GeminiError; messages never contain the key.
-const generateJson = async ({ system, prompt, schema, model, fetchImpl, sleep, random, apiKey, timeoutMs } = {}) => {
+const generateJson = async ({ system, prompt, schema, model, fetchImpl, sleep, random, apiKey, timeoutMs, temperature } = {}) => {
   const key = apiKey || apiKeyFromEnv();
   if (!key) throw new GeminiError('not_configured', 'Gemini API key is not configured.');
   const useModel = model && MODEL_RE.test(model) ? model : modelName();
@@ -106,7 +106,7 @@ const generateJson = async ({ system, prompt, schema, model, fetchImpl, sleep, r
     contents: [{ role: 'user', parts: [{ text: String(prompt || '') }] }],
     generationConfig: {
       responseMimeType: 'application/json',
-      temperature: 0.7,
+      temperature: typeof temperature === 'number' && temperature >= 0 && temperature <= 2 ? temperature : 0.7,
       maxOutputTokens: 16384,
       ...(schema ? { responseSchema: schema } : {})
     }

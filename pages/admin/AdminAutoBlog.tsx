@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AutoBlogKind,
+  AutoBlogNewsCategory,
+  AutoBlogSettingsInput,
   AutoBlogRun,
   AutoBlogStatus,
   AutoBlogTopic,
@@ -22,7 +24,19 @@ const KINDS: { value: AutoBlogKind; label: string }[] = [
   { value: 'subject', label: 'Subject explainer' },
   { value: 'class10_maths', label: 'Class 10 maths solutions' }
 ];
-const kindLabel = (kind: string | null): string => KINDS.find((k) => k.value === kind)?.label || kind || '';
+const NEWS_CATEGORIES: { value: AutoBlogNewsCategory; label: string }[] = [
+  { value: 'ai', label: 'AI' },
+  { value: 'tech', label: 'Tech' },
+  { value: 'info', label: 'Info' },
+  { value: 'business', label: 'Business' },
+  { value: 'trends', label: 'Trends' }
+];
+const newsKindLabel = (kind: string | null): string => {
+  const match = NEWS_CATEGORIES.find((c) => `news_${c.value}` === kind);
+  return match ? `${match.label} news` : '';
+};
+const kindLabel = (kind: string | null): string => KINDS.find((k) => k.value === kind)?.label || newsKindLabel(kind) || kind || '';
+const isNewsRun = (kind: string | null): boolean => !!kind && kind.startsWith('news_');
 
 const RUN_STYLE: Record<string, string> = {
   running: 'bg-amber-100 text-amber-700',
@@ -48,6 +62,8 @@ const AdminAutoBlog: React.FC = () => {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [limitInput, setLimitInput] = useState('3');
+  const [newsMaxInput, setNewsMaxInput] = useState('1');
+  const [newsCategory, setNewsCategory] = useState<AutoBlogNewsCategory>('ai');
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<AutoBlogKind>('explainer');
   const [notes, setNotes] = useState('');
@@ -70,6 +86,7 @@ const AdminAutoBlog: React.FC = () => {
       if (!mounted.current) return;
       setStatus(nextStatus);
       setLimitInput(String(nextStatus.settings.dailyLimit));
+      setNewsMaxInput(String(nextStatus.settings.newsDailyMax ?? 1));
       setTopics(nextTopics);
       setRuns(nextRuns);
       setError('');
@@ -95,7 +112,7 @@ const AdminAutoBlog: React.FC = () => {
     return () => clearInterval(timer);
   }, [anyRunning, loadRuns]);
 
-  const saveSettings = async (payload: { paused?: boolean; dailyLimit?: number; suggestTopics?: boolean }) => {
+  const saveSettings = async (payload: AutoBlogSettingsInput) => {
     setBusy(true);
     setError('');
     setNotice('');
@@ -104,6 +121,7 @@ const AdminAutoBlog: React.FC = () => {
       if (!mounted.current) return;
       setStatus((prev) => (prev ? { ...prev, settings, today: { ...prev.today, limit: settings.dailyLimit } } : prev));
       setLimitInput(String(settings.dailyLimit));
+      setNewsMaxInput(String(settings.newsDailyMax ?? 1));
     } catch (err) {
       setError(errorMessage(err, 'Could not save settings'));
     } finally {
@@ -120,6 +138,19 @@ const AdminAutoBlog: React.FC = () => {
     saveSettings({ dailyLimit: value });
   };
 
+  const saveNewsMax = () => {
+    const value = Number(newsMaxInput);
+    if (!Number.isInteger(value) || value < 1 || value > 10) {
+      setError('News drafts per day must be a whole number from 1 to 10');
+      return;
+    }
+    saveSettings({ newsDailyMax: value });
+  };
+  const toggleNewsKind = (value: AutoBlogNewsCategory, on: boolean) => {
+    const current = status?.settings.newsKinds ?? [];
+    const next = on ? [...current.filter((k) => k !== value), value] : current.filter((k) => k !== value);
+    saveSettings({ newsKinds: next });
+  };
   const addTopic = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -148,12 +179,12 @@ const AdminAutoBlog: React.FC = () => {
     }
   };
 
-  const generateNow = async () => {
+  const generateNow = async (category?: AutoBlogNewsCategory) => {
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const result = await generateAutoBlogNow();
+      const result = await (category ? generateAutoBlogNow(category) : generateAutoBlogNow());
       setNotice(result.message || 'Generation started');
       await loadAll();
     } catch (err) {
@@ -214,7 +245,7 @@ const AdminAutoBlog: React.FC = () => {
               />
               Suggest topics when the queue is empty
             </label>
-            <button type="button" className={primaryBtn} disabled={busy || limitReached || anyRunning || !status.geminiConfigured} onClick={generateNow}>
+            <button type="button" className={primaryBtn} disabled={busy || limitReached || anyRunning || !status.geminiConfigured} onClick={() => generateNow()}>
               Generate now
             </button>
           </div>
@@ -222,6 +253,61 @@ const AdminAutoBlog: React.FC = () => {
         </div>
       )}
 
+      {status && settings && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 className="text-base font-bold text-slate-900">News drafts</h3>
+          <p className="mt-1 text-xs text-slate-500">
+            Off by default. News drafts use RSS headlines from reputable outlets, list their sources in a reviewer note, and are never published automatically. Study posts are generated first each day.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-4">
+            {NEWS_CATEGORIES.map((c) => (
+              <label key={c.value} className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={(settings.newsKinds ?? []).includes(c.value)}
+                  disabled={busy}
+                  onChange={(e) => toggleNewsKind(c.value, e.target.checked)}
+                />
+                {c.label}
+              </label>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap items-end gap-4">
+            <div className="flex items-end gap-2">
+              <label className="text-sm font-medium text-slate-700">
+                News drafts per day (max)
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  className={`${inputClass} mt-1 w-24`}
+                  value={newsMaxInput}
+                  onChange={(e) => setNewsMaxInput(e.target.value)}
+                />
+              </label>
+              <button type="button" className={btnClass} disabled={busy} onClick={saveNewsMax}>Save news max</button>
+            </div>
+            <label className="text-sm font-medium text-slate-700">
+              News category
+              <select
+                className={`${inputClass} mt-1`}
+                value={newsCategory}
+                onChange={(e) => setNewsCategory(e.target.value as AutoBlogNewsCategory)}
+              >
+                {NEWS_CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+            </label>
+            <button
+              type="button"
+              className={primaryBtn}
+              disabled={busy || limitReached || anyRunning || !status.geminiConfigured || !(settings.newsKinds ?? []).includes(newsCategory)}
+              onClick={() => generateNow(newsCategory)}
+            >
+              Generate news now
+            </button>
+          </div>
+        </div>
+      )}
       <div className="rounded-xl border border-slate-200 bg-white p-5">
         <h3 className="mb-3 text-base font-bold text-slate-900">Topic queue ({topics.length})</h3>
         <form onSubmit={addTopic} className="mb-4 grid gap-3 sm:grid-cols-4">
@@ -302,7 +388,24 @@ const AdminAutoBlog: React.FC = () => {
                           <div className="font-medium text-slate-900">{run.postTitle}</div>
                           {run.postSlug && <div className="text-xs text-slate-500">/{run.postSlug}</div>}
                           <div className="text-xs font-semibold text-amber-700">AI draft: needs review</div>
+                          {isNewsRun(run.kind) && <div className="text-xs font-semibold text-amber-700">News draft: check sources, delete the note</div>}
                         </div>
+                      )}
+                      {(run.sources ?? []).length > 0 && (
+                        <ul className="mt-1 space-y-0.5 text-xs">
+                          {(run.sources ?? []).map((source) => (
+                            <li key={source.url}>
+                              {source.url.startsWith('https://') ? (
+                                <a href={source.url} target="_blank" rel="noopener noreferrer" className="text-purple-700 underline">
+                                  {source.title}
+                                </a>
+                              ) : (
+                                <span>{source.title}</span>
+                              )}
+                              {source.outlet ? <span className="text-slate-500"> ({source.outlet})</span> : null}
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </td>
                   </tr>

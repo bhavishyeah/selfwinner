@@ -191,3 +191,55 @@ describe('generate now', () => {
     expect(svc.getAutoBlogRuns.mock.calls.length).toBeGreaterThan(before);
   });
 });
+describe('news drafts', () => {
+  it('saves the checked categories', async () => {
+    svc.updateAutoBlogSettings.mockResolvedValue(status({}, { newsKinds: ['ai'], newsDailyMax: 1 }).settings);
+    render(<AdminAutoBlog />);
+    fireEvent.click(await screen.findByLabelText('AI'));
+    await waitFor(() => expect(svc.updateAutoBlogSettings).toHaveBeenLastCalledWith({ newsKinds: ['ai'] }));
+    fireEvent.click(await screen.findByLabelText('Tech'));
+    await waitFor(() => expect(svc.updateAutoBlogSettings).toHaveBeenLastCalledWith({ newsKinds: ['ai', 'tech'] }));
+    expect(screen.getByText(/Off by default\. News drafts use RSS headlines/)).toBeTruthy();
+  });
+  it('validates the per-day news max before calling the API', async () => {
+    svc.updateAutoBlogSettings.mockResolvedValue(status({}, { newsDailyMax: 2 }).settings);
+    render(<AdminAutoBlog />);
+    const input = (await screen.findByLabelText('News drafts per day (max)')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.click(screen.getByText('Save news max'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(svc.updateAutoBlogSettings).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '2' } });
+    fireEvent.click(screen.getByText('Save news max'));
+    await waitFor(() => expect(svc.updateAutoBlogSettings).toHaveBeenCalledWith({ newsDailyMax: 2 }));
+  });
+  it('disables Generate news now until the category is enabled, then sends the category', async () => {
+    svc.getAutoBlogStatus.mockResolvedValue(status({}, { newsKinds: ['tech'] }));
+    svc.generateAutoBlogNow.mockResolvedValue({ runId: 'r9', message: 'Draft generation started' });
+    render(<AdminAutoBlog />);
+    const button = (await screen.findByText('Generate news now')) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('News category'), { target: { value: 'tech' } });
+    expect(button.disabled).toBe(false);
+    fireEvent.click(button);
+    await waitFor(() => expect(svc.generateAutoBlogNow).toHaveBeenCalledWith('tech'));
+  });
+  it('shows source links and the news reminder in the run log', async () => {
+    svc.getAutoBlogRuns.mockResolvedValue([
+      run({
+        kind: 'news_ai',
+        sources: [
+          { title: 'Acme raises funding', url: 'https://techcrunch.com/a', outlet: 'TechCrunch' },
+          { title: 'Unsafe link', url: 'javascript:alert(1)', outlet: 'X' }
+        ]
+      })
+    ]);
+    render(<AdminAutoBlog />);
+    const link = (await screen.findByText('Acme raises funding')) as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('https://techcrunch.com/a');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(screen.getByText('Unsafe link').closest('a')).toBeNull();
+    expect(screen.getByText('News draft: check sources, delete the note')).toBeTruthy();
+  });
+});

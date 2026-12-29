@@ -27,6 +27,7 @@ const REFUSAL = {
   not_configured: [409, 'Gemini is not configured on the server.'],
   running: [409, 'A draft is already being generated.'],
   limit: [409, 'The daily limit has been reached.'],
+  news_disabled: [409, 'That news category is switched off.'],
   busy: [409, 'Another run just took the slot. Try again in a moment.'],
   error: [500, 'Could not start the run.']
 };
@@ -62,6 +63,17 @@ exports.updateSettings = async (req, res) => {
     if (b.dailyLimit !== undefined) {
       if (!Number.isInteger(b.dailyLimit) || b.dailyLimit < 1 || b.dailyLimit > 10) throw new Reject(400, 'dailyLimit must be a whole number from 1 to 10');
       f.dailyLimit = b.dailyLimit;
+    }
+    if (b.newsKinds !== undefined) {
+      const kinds = b.newsKinds;
+      if (!Array.isArray(kinds) || kinds.some((k) => typeof k !== 'string' || !repo.NEWS_CATEGORIES.includes(k))) {
+        throw new Reject(400, `newsKinds must be a list of: ${repo.NEWS_CATEGORIES.join(', ')}`);
+      }
+      f.newsKinds = [...new Set(kinds)];
+    }
+    if (b.newsDailyMax !== undefined) {
+      if (!Number.isInteger(b.newsDailyMax) || b.newsDailyMax < 1 || b.newsDailyMax > 10) throw new Reject(400, 'newsDailyMax must be a whole number from 1 to 10');
+      f.newsDailyMax = b.newsDailyMax;
     }
     if (Object.keys(f).length === 0) throw new Reject(400, 'No settings to update');
     const settings = await withTransaction(async (tx) => {
@@ -132,7 +144,11 @@ exports.listRuns = async (req, res) => {
 // @route POST /api/admin/auto-blog/generate-now   -> 202 { runId }; generation continues in the background
 exports.generateNow = async (req, res) => {
   try {
-    const out = await service.startManual();
+    const b = req.body && typeof req.body === 'object' ? req.body : {};
+    if (b.category !== undefined && !repo.NEWS_CATEGORIES.includes(b.category)) {
+      throw new Reject(400, `category must be one of: ${repo.NEWS_CATEGORIES.join(', ')}`);
+    }
+    const out = await service.startManual({ category: b.category });
     if (!out.ok) {
       const [status, message] = REFUSAL[out.reason] || REFUSAL.error;
       throw new Reject(status, message);

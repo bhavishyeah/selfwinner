@@ -2,12 +2,15 @@ import api from './api';
 export { errorMessage } from './blogService';
 
 export type AutoBlogKind = 'explainer' | 'study_tip' | 'subject' | 'class10_maths';
+export type AutoBlogNewsCategory = 'ai' | 'tech' | 'info' | 'business' | 'trends';
 export type AutoBlogRunStatus = 'running' | 'succeeded' | 'failed';
 
 export interface AutoBlogSettings {
   paused: boolean;
   dailyLimit: number;
   suggestTopics: boolean;
+  newsKinds: AutoBlogNewsCategory[];
+  newsDailyMax: number;
   updatedBy: string | null;
   updatedAt: string | null;
 }
@@ -31,6 +34,11 @@ export interface AutoBlogTopic {
   createdAt: string;
   usedAt: string | null;
 }
+export interface AutoBlogRunSource {
+  title: string;
+  url: string;
+  outlet: string;
+}
 export interface AutoBlogRun {
   id: string;
   runDay: string;
@@ -49,11 +57,14 @@ export interface AutoBlogRun {
   errorMessage: string | null;
   startedAt: string;
   finishedAt: string | null;
+  sources: AutoBlogRunSource[];
 }
 export interface AutoBlogSettingsInput {
   paused?: boolean;
   dailyLimit?: number;
   suggestTopics?: boolean;
+  newsKinds?: AutoBlogNewsCategory[];
+  newsDailyMax?: number;
 }
 export interface AutoBlogTopicInput {
   title: string;
@@ -61,10 +72,15 @@ export interface AutoBlogTopicInput {
   notes?: string;
 }
 
+const withNewsDefaults = (settings: AutoBlogSettings): AutoBlogSettings => ({
+  ...settings,
+  newsKinds: settings.newsKinds ?? [],
+  newsDailyMax: settings.newsDailyMax ?? 1
+});
 export const getAutoBlogStatus = async (): Promise<AutoBlogStatus> => {
   const { data } = await api.get('/admin/auto-blog/status');
   return {
-    settings: data.settings,
+    settings: withNewsDefaults(data.settings),
     today: data.today,
     queuedTopics: data.queuedTopics ?? 0,
     geminiConfigured: !!data.geminiConfigured,
@@ -74,7 +90,7 @@ export const getAutoBlogStatus = async (): Promise<AutoBlogStatus> => {
 };
 export const updateAutoBlogSettings = async (payload: AutoBlogSettingsInput): Promise<AutoBlogSettings> => {
   const { data } = await api.put('/admin/auto-blog/settings', payload);
-  return data.settings;
+  return withNewsDefaults(data.settings);
 };
 export const getAutoBlogTopics = async (status?: string): Promise<AutoBlogTopic[]> => {
   const { data } = await api.get('/admin/auto-blog/topics', { params: status ? { status } : {} });
@@ -89,9 +105,9 @@ export const deleteAutoBlogTopic = async (id: string): Promise<void> => {
 };
 export const getAutoBlogRuns = async (limit = 30): Promise<AutoBlogRun[]> => {
   const { data } = await api.get('/admin/auto-blog/runs', { params: { limit } });
-  return data?.runs || [];
+  return ((data?.runs || []) as AutoBlogRun[]).map((run) => ({ ...run, sources: run.sources ?? [] }));
 };
-export const generateAutoBlogNow = async (): Promise<{ runId: string; message: string }> => {
-  const { data } = await api.post('/admin/auto-blog/generate-now', {});
+export const generateAutoBlogNow = async (category?: AutoBlogNewsCategory): Promise<{ runId: string; message: string }> => {
+  const { data } = await api.post('/admin/auto-blog/generate-now', category ? { category } : {});
   return { runId: data.runId, message: data.message || '' };
 };
