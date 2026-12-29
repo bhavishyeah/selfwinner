@@ -15,6 +15,9 @@ const { checkSecurity, API_ROLES } = require('../../db/check-rls.js');
 
 const APP_TABLES = [
   'admin_audit_logs',
+  'auto_blog_runs',
+  'auto_blog_settings',
+  'auto_blog_topics',
   'blog_media',
   'blog_posts',
   'bundle_notes',

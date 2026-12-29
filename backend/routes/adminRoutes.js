@@ -31,6 +31,8 @@ router.use(protect, admin);
 
 // Blog management (posts, publishing, images)
 router.use('/blog', require('./blogAdminRoutes'));
+// Auto-blog drafting (settings, topic queue, runs)
+router.use('/auto-blog', require('./autoBlogAdminRoutes'));
 
 // @route   GET /api/admin/users
 // @desc    Get all users

@@ -39,6 +39,8 @@ connectDB()
     const sweepUsage = () => usageRepo.deleteOlderThan(180).catch((err) => console.error('Usage cleanup failed:', err.code || err.name));
     sweepUsage();
     setInterval(sweepUsage, 24 * 60 * 60 * 1000).unref();
+    // Semi-automatic AI blog drafts (never published; off without a Gemini key, in tests or when AUTO_BLOG_SCHEDULER=0).
+    require('./services/autoBlogScheduler').start();
   })
   .catch((error) => {
     // A failed database connection is fatal at startup. The message never contains the connection string.

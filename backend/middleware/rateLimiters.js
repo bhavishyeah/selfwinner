@@ -41,6 +41,13 @@ const blogWriteLimiter = make({
   message: tooMany,
   keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
 });
+// Auto-blog manual generation (each call can use Gemini quota), keyed per admin user.
+const autoBlogGenerateLimiter = make({
+  windowMs: 15 * MINUTE,
+  limit: 5,
+  message: tooMany,
+  keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
+});
 // Screen time heartbeats: about 3 a minute while reading, plus flushes; keyed per user.
 const heartbeatLimiter = make({
   windowMs: MINUTE,
@@ -69,5 +76,6 @@ module.exports = {
   viewerStreamLimiter,
   heartbeatLimiter,
   blogWriteLimiter,
+  autoBlogGenerateLimiter,
   noteUploadLimiter
 };

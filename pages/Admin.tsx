@@ -24,10 +24,11 @@ import {
 import AdminUsage from './admin/AdminUsage';
 // Loaded on demand so the blog editor (TipTap) is not part of the main bundle.
 const AdminBlog = React.lazy(() => import('./admin/AdminBlog'));
+const AdminAutoBlog = React.lazy(() => import('./admin/AdminAutoBlog'));
 
 const formatMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
 
-type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'notifications' | 'audit' | 'blog' | 'usage';
+type SectionKey = 'upload' | 'dashboard' | 'users' | 'notes' | 'payments' | 'settings' | 'notifications' | 'audit' | 'blog' | 'autoblog' | 'usage';
 
 const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'upload', label: 'Upload Note', icon: 'fa-upload' },
@@ -39,7 +40,8 @@ const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'notifications', label: 'Notifications', icon: 'fa-bell' },
   { key: 'audit', label: 'Audit Log', icon: 'fa-history' },
   { key: 'usage', label: 'Usage', icon: 'fa-stopwatch' },
-  { key: 'blog', label: 'Blog', icon: 'fa-pen-nib' }
+  { key: 'blog', label: 'Blog', icon: 'fa-pen-nib' },
+  { key: 'autoblog', label: 'Auto-blog', icon: 'fa-robot' }
 ];
 
 const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
@@ -201,6 +203,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                   <div role="alert" className="mb-4 rounded-lg bg-rose-100 px-4 py-3 text-sm text-rose-700">Could not load this section: {sectionErrors[activeSection]}</div>
                 )}
                 {activeSection === 'blog' && (<Suspense fallback={<div className="text-sm text-slate-500">Loading blog...</div>}><AdminBlog /></Suspense>)}
+                {activeSection === 'autoblog' && (<Suspense fallback={<div className="text-sm text-slate-500">Loading auto-blog...</div>}><AdminAutoBlog /></Suspense>)}
                 {activeSection === 'usage' && <AdminUsage />}
                 {activeSection === 'upload' && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 max-w-3xl">
