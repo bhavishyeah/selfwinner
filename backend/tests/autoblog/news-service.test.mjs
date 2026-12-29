@@ -213,6 +213,32 @@ describe('failures', () => {
     expect(runs[runs.length - 1].kind).toBe('explainer');
   });
 });
+describe('short news drafts', () => {
+  const thin = (title, n) => ({ title, excerpt: 'A short summary of the post.', bodyHtml: `<h2>What happened</h2><p>${'Acme chips matter for students today. '.repeat(n)}</p><h2>Why it matters for students</h2><p>Plain note.</p>`, tags: ['ai'] });
+  it('regenerates once with an expand instruction and then succeeds', async () => {
+    feedMap.ai = feed(A);
+    await setNews(['ai'], 3);
+    let n = 0;
+    handler = async (args) => {
+      if (/fact checker/.test(args.system)) return { supported: true, issues: [] };
+      n += 1;
+      return n === 1 ? thin('Acme chip funding explained', 20) : article('Acme chip funding explained');
+    };
+    expect(await service.runOnce({ trigger: 'manual', now: NOW })).toMatchObject({ status: 'succeeded' });
+    const drafts = calls.filter((c) => c.stage === 'news_draft');
+    expect(drafts).toHaveLength(2);
+    expect(drafts[1].prompt).toMatch(/previous draft had only \d+ words/);
+  });
+  it('fails after one retry with the measured length in the message', async () => {
+    feedMap.ai = feed(A);
+    await setNews(['ai'], 3);
+    handler = async (args) => (/fact checker/.test(args.system) ? { supported: true, issues: [] } : thin('Acme chip funding explained', 20));
+    const run = await service.runOnce({ trigger: 'manual', now: NOW });
+    expect(run).toMatchObject({ status: 'failed', errorCode: 'guard' });
+    expect((await lastRuns()).pop().errorMessage).toMatch(/too short \(\d+ of 220 words\)/);
+    expect(calls.filter((c) => c.stage === 'news_draft')).toHaveLength(2);
+  });
+});
 describe('manual runs', () => {
   it('refuses a disabled category and keeps a plain manual run as study', async () => {
     await setNews(['ai'], 1);

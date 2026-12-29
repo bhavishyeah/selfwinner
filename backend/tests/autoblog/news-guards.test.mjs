@@ -59,3 +59,15 @@ describe('unsupportedNames', () => {
     expect(unsupportedNames('Today Acme met Zorblax Corp and Initech in a deal.', SOURCE)).toEqual(['Zorblax Corp', 'Initech']);
   });
 });
+describe('news length', () => {
+  const thin = (n) => ({ ...raw(), bodyHtml: `<h2>What happened</h2><p>${'word '.repeat(n)}</p><h2>Why it matters for students</h2><p>Short note.</p>` });
+  it('reports measured length against the news minimum', () => {
+    const r = checkDraft(thin(150), { kind: 'news_tech', sourceText: SOURCE, now: NOW });
+    expect(r).toMatchObject({ ok: false, tooShort: true, minWords: 220 });
+    expect(r.reason).toMatch(/^body is too short \(\d+ of 220 words\)$/);
+  });
+  it('accepts a 260-word news explainer and keeps the study minimum at 450', () => {
+    expect(checkDraft(thin(255), { kind: 'news_tech', sourceText: SOURCE, now: NOW }).ok).toBe(true);
+    expect(checkDraft(thin(255), { kind: 'explainer' }).reason).toBe('body is too short');
+  });
+});

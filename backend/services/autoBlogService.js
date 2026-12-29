@@ -280,10 +280,17 @@ const processNewsRun = async (run, settings, plan, now) => {
     await repo.setRunSources(run.id, sources);
     await repo.recordNewsAttempt({ itemKey: item.itemKey, category, title: item.title, url: item.url, publishedAt: item.publishedAt });
     attempted = true;
-    const p = prompts.buildNewsPrompt({ category, items: used, today: istDay(now) });
-    const raw = await gemini.generateJson({ system: p.system, prompt: p.prompt, schema: p.schema, temperature: 0.3, stage: 'news_draft', timeoutMs: 75000, maxAttempts: 2, thinking: 'off', maxOutputTokens: 8192 });
     const sourceText = used.map((s) => `${s.title}. ${s.summary || ''}`).join('\n');
-    const checked = guards.checkDraft(raw, { kind, sourceText, now });
+    const draftOnce = async (expandFrom) => {
+      const p = prompts.buildNewsPrompt({ category, items: used, today: istDay(now), expandFrom });
+      const raw = await gemini.generateJson({ system: p.system, prompt: p.prompt, schema: p.schema, temperature: 0.3, stage: 'news_draft', timeoutMs: 75000, maxAttempts: 2, thinking: 'off', maxOutputTokens: 8192 });
+      return guards.checkDraft(raw, { kind, sourceText, now });
+    };
+    let checked = await draftOnce(0);
+    if (!checked.ok && checked.tooShort) {
+      console.log(`[autoblog] news draft too short (${checked.words} of ${checked.minWords} words); regenerating once with an expand instruction`);
+      checked = await draftOnce(checked.words);
+    }
     if (!checked.ok) throw new RunFailure('guard', `Draft rejected: ${checked.reason}.`);
     const draft = checked.draft;
     const similar = await repo.findSimilarTitle(draft.title);

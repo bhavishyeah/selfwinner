@@ -7,7 +7,7 @@ const { sanitizeBody, sanitizePlain, normalizeTags } = require('../utils/blogSan
 const LIMITS = {
   title: { min: 10, max: 200 },
   excerptMax: 320,
-  words: { explainer: 450, study_tip: 450, subject: 450, class10_maths: 250, news: 300 },
+  words: { explainer: 450, study_tip: 450, subject: 450, class10_maths: 250, news: 220 },
   wordsMax: 4500,
   minH2: 2,
   mathsBlockquoteWords: 40
@@ -15,7 +15,7 @@ const LIMITS = {
 
 const NEWS_KINDS = ['news_ai', 'news_tech', 'news_info', 'news_business', 'news_trends'];
 const isNewsKind = (kind) => NEWS_KINDS.includes(kind);
-const fail = (reason) => ({ ok: false, code: 'guard', reason });
+const fail = (reason, extra) => ({ ok: false, code: 'guard', reason, ...(extra || {}) });
 const wordCount = (text) => (text ? text.split(' ').filter(Boolean).length : 0);
 
 const BANNED_PHRASES = [
@@ -178,7 +178,10 @@ const checkDraft = (raw, { kind, questionCount, sourceText = '', now = new Date(
   const body = sanitizeBody(rawHtml);
   const words = wordCount(body.text);
   const minWords = news ? LIMITS.words.news : LIMITS.words[kind] || LIMITS.words.explainer;
-  if (words < minWords) return fail('body is too short');
+  if (words < minWords) {
+    // News drafts report the measured length; the retry in autoBlogService reads tooShort. Study reasons are unchanged.
+    return fail(news ? `body is too short (${words} of ${minWords} words)` : 'body is too short', { tooShort: true, words, minWords });
+  }
   if (words > LIMITS.wordsMax) return fail('body is too long');
   if ((body.html.match(/<h2\b/gi) || []).length < LIMITS.minH2) return fail('fewer than two h2 headings');
 

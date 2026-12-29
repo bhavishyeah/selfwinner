@@ -149,9 +149,10 @@ const NEWS_RULES = [
   'Do not mention that you are an AI and do not leave placeholders such as [insert ...].',
   'Output HTML in the "bodyHtml" field using only these tags: h2, h3, p, ul, ol, li, strong, em. No markdown, no code fences, no inline styles, no h1.',
   'Use at least two h2 headings, and end with an h2 section titled "Why it matters for students" with a short, practical angle for school and college students in India.',
-  'Length: about 400 to 700 words. Keep a clear, neutral news-explainer tone.'
+  'Facts come only from the source items, but you may add clearly general, non-factual context: background explanation of the topic in plain terms, why it matters, and what readers could watch for next. Do not present that context as new facts, and add no new names, numbers, dates or claims.',
+  'Length: about 300 to 500 words (never under 250). If the sources are thin, reach this length with the general context above, not with new facts. Keep a clear, neutral news-explainer tone.'
 ];
-const buildNewsPrompt = ({ category, items, today }) => {
+const buildNewsPrompt = ({ category, items, today, expandFrom }) => {
   const list = Array.isArray(items) ? items : [];
   const blocks = list.map((item, i) =>
     [
@@ -169,8 +170,9 @@ const buildNewsPrompt = ({ category, items, today }) => {
       'Return JSON with: title (a clear, original title, 10 to 90 characters), excerpt (one or two sentences, at most 300 characters), bodyHtml, tags (up to 2 short lowercase topic tags).',
       '<<<SOURCE ITEMS',
       blocks.join('\n\n'),
-      'SOURCE ITEMS>>>'
-    ].join('\n'),
+      'SOURCE ITEMS>>>',
+      expandFrom ? `Your previous draft had only ${expandFrom} words. Write it again and expand it to about 350 to 450 words: explain the background in plain terms, why it matters, and what to watch. Still add no new facts, names, numbers, dates or quotes beyond the source items.` : ''
+    ].filter(Boolean).join('\n'),
     schema: ARTICLE_SCHEMA
   };
 };

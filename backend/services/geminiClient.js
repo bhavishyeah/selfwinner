@@ -138,6 +138,8 @@ const generateJson = async ({
     try {
       const res = await send({ fetchImpl: doFetch, url, apiKey: key, payload, timeoutMs: perCallMs });
       note(res.ok ? 'ok' : `http_${res.status}`);
+      const finish = res.ok && res.body && Array.isArray(res.body.candidates) && res.body.candidates[0] ? res.body.candidates[0].finishReason : undefined;
+      if (finish) emit(`[gemini] stage=${stage || 'call'} finishReason=${String(finish).slice(0, 40)}`);
       if (res.ok) {
         const text = textOf(res.body);
         if (!text) throw new GeminiError('bad_response', 'Gemini returned no text (the answer may have been blocked).');
@@ -146,7 +148,7 @@ const generateJson = async ({
           if (parsed === null || typeof parsed !== 'object') throw new Error('not an object');
           return parsed;
         } catch (_) {
-          throw new GeminiError('bad_response', 'Gemini returned text that is not valid JSON.');
+          throw new GeminiError('bad_response', finish === 'MAX_TOKENS' ? 'Gemini output was cut off (MAX_TOKENS) and is not valid JSON.' : 'Gemini returned text that is not valid JSON.');
         }
       }
       const apiMessage = redact(res.body && res.body.error && res.body.error.message, key);
