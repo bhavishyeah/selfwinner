@@ -94,7 +94,18 @@ const send = async ({ fetchImpl, url, apiKey, payload, timeoutMs }) => {
 };
 
 // Returns the parsed JSON object. Throws GeminiError; messages never contain the key.
-const generateJson = async ({ system, prompt, schema, model, fetchImpl, sleep, random, apiKey, timeoutMs, temperature } = {}) => {
+// Thinking tokens eat time and output budget. Only models that document a budget get one, and only when the caller asks.
+// 2.5 flash / flash-lite accept 0 (off); 2.5 pro cannot be switched off (minimum 128). Other models: nothing is sent.
+const thinkingConfigFor = (model, thinking) => {
+  if (thinking !== 'off' && thinking !== 'low') return null;
+  if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: thinking === 'off' ? 0 : 512 };
+  if (/^gemini-2\.5-pro/.test(model)) return { thinkingBudget: thinking === 'off' ? 128 : 512 };
+  return null;
+};
+const generateJson = async ({
+  system, prompt, schema, model, fetchImpl, sleep, random, apiKey, timeoutMs, temperature,
+  maxAttempts, maxOutputTokens, thinking, stage, log
+} = {}) => {
   const key = apiKey || apiKeyFromEnv();
   if (!key) throw new GeminiError('not_configured', 'Gemini API key is not configured.');
   const useModel = model && MODEL_RE.test(model) ? model : modelName();
@@ -102,22 +113,31 @@ const generateJson = async ({ system, prompt, schema, model, fetchImpl, sleep, r
   const doSleep = sleep || defaultSleep;
   const rand = random || Math.random;
   const url = `${BASE_URL}/${encodeURIComponent(useModel)}:generateContent`;
+  const perCallMs = timeoutMs || DEFAULT_TIMEOUT_MS;
+  const attempts = Number.isInteger(maxAttempts) && maxAttempts >= 1 && maxAttempts <= MAX_ATTEMPTS ? maxAttempts : MAX_ATTEMPTS;
+  const thinkingConfig = thinkingConfigFor(useModel, thinking);
+  const emit = typeof log === 'function' ? log : (line) => console.log(line);
   const payload = {
     contents: [{ role: 'user', parts: [{ text: String(prompt || '') }] }],
     generationConfig: {
       responseMimeType: 'application/json',
       temperature: typeof temperature === 'number' && temperature >= 0 && temperature <= 2 ? temperature : 0.7,
-      maxOutputTokens: 16384,
+      maxOutputTokens: Number.isInteger(maxOutputTokens) && maxOutputTokens > 0 ? maxOutputTokens : 16384,
+      ...(thinkingConfig ? { thinkingConfig } : {}),
       ...(schema ? { responseSchema: schema } : {})
     }
   };
   if (system) payload.systemInstruction = { parts: [{ text: String(system) }] };
 
   let lastError = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     let waitMs = 0;
+    const startedAt = Date.now();
+    const note = (outcome) =>
+      emit(`[gemini] stage=${stage || 'call'} model=${useModel} attempt=${attempt + 1}/${attempts} outcome=${outcome} elapsedMs=${Date.now() - startedAt}`);
     try {
-      const res = await send({ fetchImpl: doFetch, url, apiKey: key, payload, timeoutMs: timeoutMs || DEFAULT_TIMEOUT_MS });
+      const res = await send({ fetchImpl: doFetch, url, apiKey: key, payload, timeoutMs: perCallMs });
+      note(res.ok ? 'ok' : `http_${res.status}`);
       if (res.ok) {
         const text = textOf(res.body);
         if (!text) throw new GeminiError('bad_response', 'Gemini returned no text (the answer may have been blocked).');
@@ -140,14 +160,19 @@ const generateJson = async ({ system, prompt, schema, model, fetchImpl, sleep, r
         // 400 / 401 / 403 / 404: retrying cannot help.
         throw new GeminiError('upstream', `Gemini rejected the request (HTTP ${res.status}). ${apiMessage}`.trim());
       }
-    } catch (err) {
+    } catch (caught) {
+      let err = caught;
       if (!(err instanceof GeminiError)) throw new GeminiError('upstream', 'Gemini request failed.');
+      if (err.code === 'timeout') {
+        note('timeout');
+        err = new GeminiError('timeout', `Gemini request timed out after ${Math.round(perCallMs / 1000)}s (stage ${stage || 'call'}, model ${useModel}, attempt ${attempt + 1}/${attempts}).`);
+      }
       if (err.code !== 'timeout' && err.code !== 'upstream') throw err;
       // upstream thrown by send() (network) is retryable; a 4xx rejection is not.
       if (err.code === 'upstream' && /rejected the request/.test(err.message)) throw err;
       lastError = err;
     }
-    if (attempt < MAX_ATTEMPTS - 1) {
+    if (attempt < attempts - 1) {
       const delay = Math.max(BACKOFF_MS[attempt], waitMs) + Math.floor(rand() * 500);
       await doSleep(delay);
     }

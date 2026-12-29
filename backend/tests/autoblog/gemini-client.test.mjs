@@ -116,3 +116,46 @@ describe('geminiClient.generateJson', () => {
     }
   });
 });
+
+describe('geminiClient slow and failing paths', () => {
+  // A fetch that never answers until its abort signal fires (a hung connection).
+  const hang = () => (url, init) =>
+    new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  it('times out a hung request, reports stage/model/attempt, honors maxAttempts, and logs without the key', async () => {
+    const lines = [];
+    const sleeps = [];
+    const started = Date.now();
+    const err = await gemini
+      .generateJson({ apiKey: KEY, fetchImpl: hang(), sleep: async (ms) => sleeps.push(ms), random: () => 0, prompt: 'p', timeoutMs: 30, maxAttempts: 2, stage: 'news_draft', log: (l) => lines.push(l) })
+      .catch((e) => e);
+    expect(err).toMatchObject({ code: 'timeout' });
+    expect(err.message).toMatch(/timed out after \d+s \(stage news_draft, model gemini-2\.5-flash, attempt 2\/2\)/);
+    expect(sleeps).toHaveLength(1);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/stage=news_draft model=gemini-2\.5-flash attempt=1\/2 outcome=timeout elapsedMs=\d+/);
+    expect(lines.join('\n') + err.message).not.toContain(KEY);
+  });
+  it('keeps a 429 distinct from a timeout and logs the HTTP status', async () => {
+    const lines = [];
+    const { opts } = make([reply(429, { error: { message: 'Resource exhausted' } })]);
+    const err = await gemini.generateJson({ ...opts, maxAttempts: 1, log: (l) => lines.push(l) }).catch((e) => e);
+    expect(err).toMatchObject({ code: 'rate_limited' });
+    expect(err.message).toContain('HTTP 429');
+    expect(lines[0]).toContain('outcome=http_429');
+  });
+  it('sends thinkingConfig only when asked, per model family, and a custom output cap', async () => {
+    const run = async (model, extra) => {
+      const { calls, opts } = make([reply(200, okBody({ a: 1 }))]);
+      await gemini.generateJson({ ...opts, model, log: () => {}, ...extra });
+      return JSON.parse(calls[0].init.body).generationConfig;
+    };
+    expect((await run('gemini-2.5-flash', {})).thinkingConfig).toBeUndefined();
+    expect((await run('gemini-2.5-flash', {})).maxOutputTokens).toBe(16384);
+    const off = await run('gemini-2.5-flash', { thinking: 'off', maxOutputTokens: 8192 });
+    expect(off.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(off.maxOutputTokens).toBe(8192);
+    expect((await run('gemini-2.5-pro', { thinking: 'off' })).thinkingConfig).toEqual({ thinkingBudget: 128 });
+    expect((await run('gemini-2.0-flash', { thinking: 'off' })).thinkingConfig).toBeUndefined();
+  });
+});

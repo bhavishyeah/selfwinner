@@ -226,14 +226,15 @@ const sourcesSection = (sources) =>
 const newsSourceCheck = async (title, sourceText, html) => {
   try {
     const p = prompts.buildNewsCheckPrompt({ title, sourceText, bodyHtml: html });
-    const out = await gemini.generateJson({ system: p.system, prompt: p.prompt, schema: p.schema, temperature: 0.1 });
+    const out = await gemini.generateJson({ system: p.system, prompt: p.prompt, schema: p.schema, temperature: 0.1, stage: 'news_check', timeoutMs: 25000, maxAttempts: 1, thinking: 'off', maxOutputTokens: 2048 });
     const issues = (Array.isArray(out && out.issues) ? out.issues : [])
       .map((i) => sanitizePlain(String(i), 200))
       .filter(Boolean)
       .slice(0, NEWS_NOTE_ISSUES);
     if (out && out.supported === false && issues.length === 0) issues.push('the checker found claims the sources do not support');
     return { ran: true, issues };
-  } catch (_) {
+  } catch (err) {
+    console.log(`[autoblog] news source-check skipped: ${err && err.code ? err.code : 'error'}`);
     return { ran: false, issues: [] };
   }
 };
@@ -280,7 +281,7 @@ const processNewsRun = async (run, settings, plan, now) => {
     await repo.recordNewsAttempt({ itemKey: item.itemKey, category, title: item.title, url: item.url, publishedAt: item.publishedAt });
     attempted = true;
     const p = prompts.buildNewsPrompt({ category, items: used, today: istDay(now) });
-    const raw = await gemini.generateJson({ system: p.system, prompt: p.prompt, schema: p.schema, temperature: 0.3 });
+    const raw = await gemini.generateJson({ system: p.system, prompt: p.prompt, schema: p.schema, temperature: 0.3, stage: 'news_draft', timeoutMs: 75000, maxAttempts: 2, thinking: 'off', maxOutputTokens: 8192 });
     const sourceText = used.map((s) => `${s.title}. ${s.summary || ''}`).join('\n');
     const checked = guards.checkDraft(raw, { kind, sourceText, now });
     if (!checked.ok) throw new RunFailure('guard', `Draft rejected: ${checked.reason}.`);
