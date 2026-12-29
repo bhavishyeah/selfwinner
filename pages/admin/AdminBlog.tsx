@@ -32,6 +32,8 @@ const STATE_STYLE: Record<string, string> = {
   scheduled: 'bg-amber-100 text-amber-700'
 };
 
+// Same text the backend writes at the top of AI drafts and refuses to publish (backend/utils/reviewerNote.js).
+export const hasReviewerNote = (html: string): boolean => /REVIEWER\s+NOTE\s*\(delete\s+before\s+publishing\)/i.test(html || '');
 export const slugify = (text: string): string =>
   text
     .toLowerCase()
@@ -512,6 +514,11 @@ const PostEditor: React.FC<{ postId: string | null; onClose: (changed: boolean) 
 
         <div>
           <span className="mb-1 block text-sm font-medium text-slate-700">Body</span>
+          {hasReviewerNote(form.bodyHtml) && (
+            <div role="status" className="mb-2 rounded-lg bg-amber-100 px-4 py-3 text-sm text-amber-800">
+              This draft still has the REVIEWER NOTE block. Delete it before publishing.
+            </div>
+          )}
           <Suspense fallback={<div className="rounded-lg border border-slate-200 p-4 text-sm text-slate-500">Loading editor...</div>}>
             <RichTextEditor
               key={`${initialId || 'new'}-${loadKey}`}

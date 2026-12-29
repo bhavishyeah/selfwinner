@@ -45,7 +45,7 @@ describe('blog post page', () => {
     expect(html).toContain('<h1>Exam tips for semester one</h1>');
     expect(html).toContain('Start with the syllabus and past papers.');
     expect(html).toContain('window.__BLOG_DATA__=');
-    expect(result.headers['Cache-Control']).toContain('s-maxage=10');
+    expect(result.headers['Cache-Control']).toBe('public, max-age=0, s-maxage=300, stale-while-revalidate=3600');
   });
 
   it('uses the SEO title and description when the post has them', async () => {
@@ -61,6 +61,7 @@ describe('blog post page', () => {
     expect(result.status).toBe(404);
     expect(result.body).toContain('<meta name="robots" content="noindex,follow" />');
     expect(result.headers['X-Robots-Tag']).toBe('noindex');
+    expect(result.headers['Cache-Control']).toContain('s-maxage=10,');
     expect(result.body).not.toContain('window.__BLOG_DATA__');
   });
 
@@ -93,6 +94,7 @@ describe('blog post page', () => {
       const result = await buildBlogPage({ kind: 'post', slug: 'exam-tips', template, fetchImpl, env });
       expect(result.status).toBe(502);
       expect(result.headers['Cache-Control']).toBe('no-store');
+      expect(result.headers['X-Robots-Tag']).toBe('noindex');
     }
   });
 
@@ -100,6 +102,8 @@ describe('blog post page', () => {
     const fetchImpl = mockFetch(200, {});
     const result = await buildBlogPage({ kind: 'post', slug: 'exam-tips', template, fetchImpl, env: {} });
     expect(result.status).toBe(502);
+    expect(result.headers['Cache-Control']).toBe('no-store');
+    expect(result.headers['X-Robots-Tag']).toBe('noindex');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
@@ -161,12 +165,31 @@ describe('sitemap', () => {
     }
   });
 
-  it('has no /blog URL while there are no posts, and still answers when the API is down', async () => {
+  it('has no /blog URL while the API answers with no posts', async () => {
     const none = await buildSitemap({ fetchImpl: mockFetch(200, { entries: [] }), env });
+    expect(none.status).toBe(200);
     expect(none.body).not.toContain('/blog');
-    const down = await buildSitemap({ fetchImpl: vi.fn(async () => { throw new Error('down'); }) as any, env });
-    expect(down.status).toBe(200);
-    expect(down.body).toContain('<loc>https://selfwinner.com/</loc>');
+  });
+  it('answers 503 with no-store and Retry-After instead of a short sitemap when the API fails', async () => {
+    const down = vi.fn(async () => { throw new Error('down'); }) as any;
+    const cases = [
+      { fetchImpl: down, env },
+      { fetchImpl: mockFetch(500, {}), env },
+      { fetchImpl: mockFetch(200, { success: true }), env },
+      { fetchImpl: mockFetch(200, { entries: 'nope' }), env },
+      { fetchImpl: mockFetch(200, { entries: [] }), env: {} }
+    ];
+    for (const options of cases) {
+      const result = await buildSitemap(options);
+      expect(result.status).toBe(503);
+      expect(result.headers['Cache-Control']).toBe('no-store');
+      expect(result.headers['Retry-After']).toBe('120');
+      expect(result.body).not.toContain('<urlset');
+    }
+  });
+  it('caches a good sitemap at the CDN for 5 minutes', async () => {
+    const result = await buildSitemap({ fetchImpl: mockFetch(200, { entries }), env });
+    expect(result.headers['Cache-Control']).toBe('public, max-age=0, s-maxage=300, stale-while-revalidate=600');
   });
 });
 

@@ -6,8 +6,9 @@ import { getPageMeta } from '../../seo/pages.js';
 
 export const HTML_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
-  // Edits and publishing show up on the site within about 10 to 40 seconds.
-  'Cache-Control': 'public, max-age=0, s-maxage=10, stale-while-revalidate=30'
+  // Kept at the CDN for 5 minutes, then served stale for up to an hour while it refreshes, so crawlers
+  // rarely wait for a cold backend. Edits, publishing and unpublishing show up within about 5 minutes.
+  'Cache-Control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600'
 };
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -33,7 +34,8 @@ export function notFoundPage(template) {
   const html = '<main><h1>Page not found</h1><p>The page you are looking for does not exist or is not published.</p><p><a href="/blog">Back to the blog</a></p></main>';
   return {
     status: 404,
-    headers: { ...HTML_HEADERS, 'X-Robots-Tag': 'noindex' },
+    // Short, so a post that was just published is not served as 404 for long.
+    headers: { ...HTML_HEADERS, 'Cache-Control': 'public, max-age=0, s-maxage=10, stale-while-revalidate=30', 'X-Robots-Tag': 'noindex' },
     body: injectPage(template, { head, html })
   };
 }

@@ -10,6 +10,7 @@ const prompts = require('./autoBlogPrompts');
 const guards = require('./autoBlogGuards');
 const newsFeeds = require('./newsFeeds');
 const { sanitizeBody, sanitizePlain, slugify, normalizeTags } = require('../utils/blogSanitizer');
+const { REVIEWER_NOTE_MARKER } = require('../utils/reviewerNote');
 
 const MIN_GAP_MS = 3 * 60 * 60 * 1000;
 const FIRST_HOUR = 7; // IST, inclusive
@@ -94,7 +95,7 @@ const reviewerNote = (kind, selfCheck) => {
     else if (selfCheck.issues.length === 0) text += ' Self-check: answers matched an independent re-solve.';
     else text += ` Self-check found possible problems: ${selfCheck.issues.map(escapeHtml).join('; ')}.`;
   }
-  return `<blockquote><p><strong>REVIEWER NOTE (delete before publishing):</strong> ${text}</p></blockquote>`;
+  return `<blockquote><p><strong>${REVIEWER_NOTE_MARKER}:</strong> ${text}</p></blockquote>`;
 };
 
 const selfCheck = async (topic, html) => {
@@ -211,7 +212,7 @@ const newsNote = ({ date, sources, check, names }) => {
   if (check.ran && check.issues.length === 0) checkText = 'Source check: no unsupported claims found.';
   else if (check.ran) checkText = `Source check found possible problems: ${check.issues.map(escapeHtml).join('; ')}.`;
   const parts = [
-    `<p><strong>REVIEWER NOTE (delete before publishing):</strong> AI-assisted news draft written on ${escapeHtml(date)} (IST) from the sources below. Open every source, verify each fact, and fix or remove anything the sources do not support before publishing. The Sources section at the bottom should stay.</p>`,
+    `<p><strong>${REVIEWER_NOTE_MARKER}:</strong> AI-assisted news draft written on ${escapeHtml(date)} (IST) from the sources below. Open every source, verify each fact, and fix or remove anything the sources do not support before publishing. The Sources section at the bottom should stay.</p>`,
     `<p>Sources: ${links}</p>`,
     `<p>${checkText}</p>`
   ];

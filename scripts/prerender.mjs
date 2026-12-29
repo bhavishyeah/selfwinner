@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { injectPage, organizationJsonLd, renderHead, websiteJsonLd } from '../seo/html.js';
 import { PUBLIC_PAGE_KEYS, getPageMeta } from '../seo/pages.js';
+import { fetchLatestPosts } from './fetch-latest-posts.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
@@ -29,10 +30,13 @@ await write('page-template.html', template);
 // Shell first: it is built from the untouched template, before dist/index.html is overwritten.
 await write('app-shell.html', injectPage(template, { head: renderHead(getPageMeta('shell')), html: '' }));
 
+// Newest posts for the homepage block. Empty when the blog API is not reachable: the block then stays hidden.
+const latestPosts = await fetchLatestPosts({ env: process.env }).catch(() => []);
+console.log(`Homepage blog block: ${latestPosts.length} post(s) from the API.`);
 for (const key of PUBLIC_PAGE_KEYS) {
   const meta = getPageMeta(key);
   const jsonLd = key === 'home' ? [organizationJsonLd(), websiteJsonLd()] : [];
-  const html = render(meta.path);
+  const html = render(meta.path, { latestPosts: meta.path === '/' ? latestPosts : [] });
   await write(meta.path === '/' ? 'index.html' : `${meta.path.slice(1)}/index.html`, injectPage(template, { head: renderHead({ ...meta, jsonLd }), html }));
 }
 

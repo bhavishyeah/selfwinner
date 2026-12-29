@@ -3,6 +3,7 @@ import { Note, Bundle, FilterState, User } from '../types';
 import { getNotes, getBundles, NoteFilters } from '../services/notesService';
 import { useNavigate } from 'react-router-dom';
 import NoteCard from '../components/NoteCard';
+import LatestFromBlog from '../components/home/LatestFromBlog';
 
 interface HomeProps {
     user: User | null;
@@ -349,6 +350,7 @@ const Home: React.FC<HomeProps> = ({ user }) => {
                     </section>
                 )}
 
+                <LatestFromBlog />
                 {/* Mission Statement Section */}
                 <section className="reveal w-full px-4 md:px-8 py-12 md:py-20 flex justify-center bg-white border-t border-slate-200">
                     <div className="max-w-4xl text-center flex flex-col items-center gap-6">

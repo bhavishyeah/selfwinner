@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
+const { REVIEWER_NOTE_MARKER, hasReviewerNote } = require('../../utils/reviewerNote');
 const h = require('../bug-condition/helpers/harness.cjs');
 
 const KEY = 'AIzaSyFakeKeyForTests000000000000000';
@@ -281,6 +282,8 @@ describe('class 10 maths', () => {
     const [post] = await h.sql('select * from blog_posts');
     expect(post.status).toBe('draft');
     expect(post.body_html.startsWith('<blockquote><p><strong>REVIEWER NOTE (delete before publishing):</strong>')).toBe(true);
+    expect(post.body_html).toContain(REVIEWER_NOTE_MARKER);
+    expect(hasReviewerNote(post.body_html)).toBe(true);
     expect(post.body_html).toContain('NCERT');
     expect(post.body_html).toContain('Question 2 final answer looks wrong');
     expect(post.tags).toContain('class-10-maths');
@@ -302,6 +305,15 @@ describe('class 10 maths', () => {
   });
 });
 
+describe('hasReviewerNote', () => {
+  it('matches the marker with any case or spacing, and nothing else', () => {
+    expect(hasReviewerNote('<p><strong>REVIEWER NOTE (delete before publishing):</strong> x</p>')).toBe(true);
+    expect(hasReviewerNote('reviewer  note (delete\n before publishing)')).toBe(true);
+    expect(hasReviewerNote('<p>A reviewer note on its own</p>')).toBe(false);
+    expect(hasReviewerNote(null)).toBe(false);
+    expect(hasReviewerNote(undefined)).toBe(false);
+  });
+});
 describe('never published', () => {
   it('has no published rows after all of the above', async () => {
     await noPublished();

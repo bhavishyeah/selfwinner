@@ -151,6 +151,20 @@ describe('editor', () => {
     expect(svc.publishAdminBlogPost).toHaveBeenCalledWith('n3', undefined);
   });
 
+  it('warns while the body has the REVIEWER NOTE and shows the server message when publishing is refused', async () => {
+    const message = 'Delete the REVIEWER NOTE block at the top of this draft before publishing';
+    svc.createAdminBlogPost.mockResolvedValue(post({ id: 'n9' }));
+    svc.publishAdminBlogPost.mockRejectedValue({ response: { status: 400, data: { message } } });
+    const title = await openNew();
+    fireEvent.change(title, { target: { value: 'Hello' } });
+    expect(screen.queryByText(/still has the REVIEWER NOTE block/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Post body'), { target: { value: '<blockquote><p><strong>REVIEWER NOTE (delete before publishing):</strong> x</p></blockquote>' } });
+    expect(screen.getByText(/still has the REVIEWER NOTE block/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Publish now'));
+    expect((await screen.findByRole('alert')).textContent).toContain(message);
+    fireEvent.change(screen.getByLabelText('Post body'), { target: { value: '<p>Clean</p>' } });
+    expect(screen.queryByText(/still has the REVIEWER NOTE block/)).toBeNull();
+  });
   it('previews the sanitized HTML returned by the server', async () => {
     svc.previewAdminBlogBody.mockResolvedValue({ bodyHtml: '<p>Clean text</p>', readingMinutes: 1 });
     const title = await openNew();

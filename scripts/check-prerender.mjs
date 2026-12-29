@@ -56,6 +56,11 @@ for (const key of PUBLIC_PAGE_KEYS) {
   if (!/<h1[\s>]/.test(html)) fail(`${file}: no <h1> in the HTML`);
   if (bodyText(html).length < 300) fail(`${file}: less than 300 characters of body text without JavaScript`);
   if (html.includes('<!--app-html-->') || html.includes('<!--seo-head-->')) fail(`${file}: marker left in HTML`);
+  // The homepage blog block is optional (hidden without posts). When it is there it must hold real links.
+  if (file === 'index.html' && html.includes('data-latest-blog')) {
+    if (!/href="\/blog\/[a-z0-9-]+"/.test(html)) fail(`${file}: blog block has no post links`);
+    if (!html.includes('href="/blog"')) fail(`${file}: blog block has no link to /blog`);
+  }
   if (/>Loading\.\.\.</.test(html)) fail(`${file}: renders the Loading screen`);
   if (titles.has(meta.title)) fail(`${file}: title not unique`);
   if (descriptions.has(meta.description)) fail(`${file}: description not unique`);

@@ -7,6 +7,7 @@ const { isUuid } = require('../repositories/_shared');
 const { respondDbError } = require('../utils/dbErrors');
 const { logAdminAction } = require('../utils/auditLog');
 const { sanitizeBody, sanitizePlain, slugify, isValidSlug, normalizeTags } = require('../utils/blogSanitizer');
+const { hasReviewerNote } = require('../utils/reviewerNote');
 
 // A deliberate HTTP answer; thrown inside a transaction it rolls the change back.
 class Reject extends Error {
@@ -174,6 +175,7 @@ exports.publishPost = async (req, res) => {
     const raw = req.body && req.body.publishAt;
     const publishAt = raw === undefined || raw === null || raw === '' ? null : parseDate(raw);
     if (!current.title || !current.bodyHtml) throw new Reject(400, 'A post needs a title and body before it can be published');
+    if (hasReviewerNote(current.bodyHtml)) throw new Reject(400, 'Delete the REVIEWER NOTE block at the top of this draft before publishing');
     const post = await withTransaction(async (tx) => {
       const updated = await blogRepo.publish(current.id, publishAt, req.user.id, tx);
       await audit(req, 'BLOG_POST_PUBLISHED', updated, { scheduled: updated.state === 'scheduled', publishedAt: updated.publishedAt }, tx);

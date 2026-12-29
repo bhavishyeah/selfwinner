@@ -11,6 +11,11 @@ const day = (iso) => {
 
 const urlEntry = (loc, lastmod) => `<url><loc>${escapeHtml(loc)}</loc>${lastmod ? `<lastmod>${lastmod}</lastmod>` : ''}</url>`;
 
+const unavailable = () => ({
+  status: 503,
+  headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '120' },
+  body: 'Sitemap temporarily unavailable'
+});
 /**
  * Builds the sitemap response. Exported for tests.
  * @param {{ fetchImpl?: any, env?: any }} [options]
@@ -19,12 +24,14 @@ export async function buildSitemap({ fetchImpl, env } = {}) {
   // Pages marked noindex stay out of the sitemap.
   const urls = PUBLIC_PAGE_KEYS.filter((key) => !PAGES[key].robots.includes('noindex')).map((key) => urlEntry(absoluteUrl(PAGES[key].path)));
 
-  let entries = [];
+  let entries;
   try {
     const { status, body } = await fetchBackendJson('/api/blog/sitemap', { fetchImpl, env });
-    if (status === 200 && Array.isArray(body?.entries)) entries = body.entries.filter((e) => isValidSlug(e?.slug));
+    if (status !== 200 || !Array.isArray(body?.entries)) return unavailable();
+    entries = body.entries.filter((e) => isValidSlug(e?.slug));
   } catch {
-    // The static URLs are still worth serving when the API is down.
+    // A short 200 without /blog and the posts would make Google drop them. A 5xx keeps the last good sitemap.
+    return unavailable();
   }
 
   if (entries.length > 0) urls.push(urlEntry(absoluteUrl('/blog')));

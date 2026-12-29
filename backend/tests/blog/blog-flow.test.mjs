@@ -230,3 +230,28 @@ describe('audit log', () => {
     expect(JSON.stringify(rows)).not.toMatch(/Hello world/);
   });
 });
+describe('AI draft reviewer note guard', () => {
+  const NOTE = '<blockquote><p><strong>REVIEWER NOTE (delete before publishing):</strong> AI-assisted draft.</p></blockquote>';
+  it('blocks publishing while the note is in the body, and allows it once removed', async () => {
+    const post = await draft({ title: 'Guarded Draft', bodyHtml: `${NOTE}<p>Real text</p>` });
+    const blocked = await api.publish(post.id);
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.message).toMatch(/REVIEWER NOTE/);
+    expect((await api.adminGet(post.id)).body.post.status).toBe('draft');
+    expect((await api.bySlug(post.slug)).status).toBe(404);
+    expect((await api.sitemap()).body.entries.map((e) => e.slug)).not.toContain(post.slug);
+    expect((await api.update(post.id, { bodyHtml: '<p>Real text</p>' })).status).toBe(200);
+    expect((await api.publish(post.id)).status).toBe(200);
+    expect((await api.bySlug(post.slug)).status).toBe(200);
+  });
+  it('blocks a scheduled publish too', async () => {
+    const post = await draft({ title: 'Guarded Scheduled', bodyHtml: `${NOTE}<p>Text</p>` });
+    const future = new Date(Date.now() + 3600 * 1000).toISOString();
+    expect((await api.publish(post.id, { publishAt: future })).status).toBe(400);
+    expect((await api.adminGet(post.id)).body.post.state).toBe('draft');
+  });
+  it('does not affect a post without the note', async () => {
+    const post = await draft({ title: 'Plain Draft', bodyHtml: '<p>A normal note about reviewer notes.</p>' });
+    expect((await api.publish(post.id)).status).toBe(200);
+  });
+});
