@@ -16,7 +16,7 @@ import {
 // Memory limits for the continuous viewer: pages drawn at once, and the sum of their canvas pixels.
 export const MAX_ACTIVE_PAGES = 6;
 export const LIVE_PIXEL_BUDGET = 48_000_000;
-const SIZE_LOAD_CONCURRENCY = 6;
+const SIZE_LOAD_CONCURRENCY = 2;
 
 export interface ContinuousPagesHandle {
   scrollToPage: (page: number, opts?: { smooth?: boolean }) => void;
@@ -155,6 +155,8 @@ const ContinuousPages = forwardRef<ContinuousPagesHandle, ContinuousPagesProps>(
     );
     const layoutRef = useRef(layout);
     layoutRef.current = layout;
+    const firstDrawnRef = useRef<(() => void) | null>(null);
+    const anyDrawnRef = useRef(false);
     const dprRef = useRef(dpr);
     dprRef.current = dpr;
     const callbacksRef = useRef({ onCurrentPage, onPageRendered });
@@ -287,6 +289,16 @@ const ContinuousPages = forwardRef<ContinuousPagesHandle, ContinuousPagesProps>(
         await measure(1);
         if (dead) return;
         flush();
+        // Let the first page's content request go first: wait for a page to be drawn, at most 2 s.
+        if (!anyDrawnRef.current) await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2000);
+          firstDrawnRef.current = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        firstDrawnRef.current = null;
+        if (dead) return;
         let next = 2;
         const worker = async () => {
           while (!dead && next <= numPages) {
@@ -305,6 +317,7 @@ const ContinuousPages = forwardRef<ContinuousPagesHandle, ContinuousPagesProps>(
       return () => {
         dead = true;
         clearTimeout(flushTimer);
+        firstDrawnRef.current?.();
       };
     }, [pdfDoc, numPages]);
 
@@ -330,7 +343,11 @@ const ContinuousPages = forwardRef<ContinuousPagesHandle, ContinuousPagesProps>(
     );
 
     const activeSet = useMemo(() => new Set(active), [active]);
-    const handleRendered = useCallback(() => callbacksRef.current.onPageRendered(), []);
+    const handleRendered = useCallback(() => {
+      anyDrawnRef.current = true;
+      firstDrawnRef.current?.();
+      callbacksRef.current.onPageRendered();
+    }, []);
 
     return (
       <div ref={wrapperRef} data-viewer-area className="relative flex-1 min-h-0 min-w-0 flex flex-col">

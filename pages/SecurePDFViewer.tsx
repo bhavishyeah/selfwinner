@@ -11,6 +11,7 @@ import { isContinuousViewerEnabled } from '../services/viewerConfig';
 import ViewerWatermark from '../components/ViewerWatermark';
 import ContinuousPages, { ContinuousPagesHandle } from '../components/ContinuousPages';
 import { createScreenTimeTracker, sendHeartbeat } from '../services/screenTime';
+import { createRangeLoader, RangeLoader } from '../services/pdfRangeLoader';
 
 // Phones: under 640 px wide, or a touch-first device. The status bar is not rendered there (the watermark layers carry the email).
 const isPhoneViewer = () =>
@@ -54,6 +55,8 @@ const SecurePDFViewer: React.FC = () => {
   const [error, setError] = useState('');
   const [dpr, setDpr] = useState(() => window.devicePixelRatio || 1);
   const [sessionId, setSessionId] = useState('');
+  const [loadProgress, setLoadProgress] = useState<number | null>(null);
+  const rangeLoaderRef = useRef<RangeLoader | null>(null);
   const retriesRef = useRef(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Continuous vertical scroll is the default; see services/viewerConfig.ts for the rollback switch.
@@ -114,6 +117,12 @@ const SecurePDFViewer: React.FC = () => {
     }
     loadingTaskRef.current = null;
     pdfDocRef.current = null;
+    try {
+      rangeLoaderRef.current?.destroy();
+    } catch (e) {
+      // already destroyed
+    }
+    rangeLoaderRef.current = null;
   };
 
   // Re-render sharply after browser zoom or a move between screens changes devicePixelRatio.
@@ -441,7 +450,41 @@ let access = await checkAccess('note', id);
       if (unmountedRef.current) return;
       setPdfUrl(url);
       setSessionId(sessionIdFromUrl(url));
-      const task = pdfjsLib.getDocument({ url, isEvalSupported: false });
+      setLoadProgress(null);
+      let docParams: any = null;
+      if (typeof pdfjsLib.PDFDataRangeTransport === 'function') {
+        try {
+          const loader = await createRangeLoader(pdfjsLib, {
+            firstUrl: url,
+            refreshUrl: () => getNotePDFUrl(id as string),
+            onStage: (percent) => {
+              if (!unmountedRef.current) setLoadProgress(percent);
+            },
+            onFatal: (e: any) => {
+              if (unmountedRef.current) return;
+              if (e?.status === 401) setError('Your session expired. Please sign in again.');
+              else if (e?.status === 429) setError('Too many documents opened. Please try again later.');
+              else setError('Could not load this PDF. Please try again later.');
+            }
+          });
+          if (unmountedRef.current) {
+            loader.destroy();
+            return;
+          }
+          rangeLoaderRef.current = loader;
+          docParams = loader.params;
+        } catch (e: any) {
+          if (e?.name !== 'RangeUnsupportedError') throw e;
+          // Server without byte ranges: load the plain URL as before.
+        }
+      }
+      const task = pdfjsLib.getDocument(docParams || { url, isEvalSupported: false });
+      if (!docParams) {
+        task.onProgress = (p: { loaded: number; total?: number }) => {
+          if (unmountedRef.current || !p || !p.total) return;
+          setLoadProgress(Math.min(99, Math.floor((p.loaded / p.total) * 100)));
+        };
+      }
       loadingTaskRef.current = task;
       const pdf = await task.promise;
       if (unmountedRef.current) {
@@ -635,7 +678,7 @@ let access = await checkAccess('note', id);
           <div className="col-start-1 row-start-2 flex items-center space-x-1 sm:space-x-2">
             <button 
               onClick={() => stepPage(-1)}
-              disabled={currentPage === 1}
+              disabled={totalPages === 0 || currentPage === 1}
               className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
               title="Previous page"
             >
@@ -647,7 +690,8 @@ let access = await checkAccess('note', id);
             <div className="flex items-center space-x-1 text-[#e8eaed] text-sm">
               <input 
                 type="number" 
-                value={continuous ? pageDraft ?? currentPage : currentPage}
+                value={totalPages === 0 ? '' : continuous ? pageDraft ?? currentPage : currentPage}
+                disabled={totalPages === 0}
                 onChange={(e) => {
                   const page = parseInt(e.target.value);
                   if (continuous) {
@@ -663,15 +707,19 @@ let access = await checkAccess('note', id);
                 }}
                 className="w-11 sm:w-12 bg-[#5f6368] text-center rounded px-1 py-1 outline-none"
                 min="1"
-                max={totalPages}
+                max={totalPages > 0 ? totalPages : undefined}
               />
-              <span>/</span>
-              <span>{totalPages}</span>
+              {totalPages > 0 && (
+                <>
+                  <span>/</span>
+                  <span>{totalPages}</span>
+                </>
+              )}
             </div>
             
             <button 
               onClick={() => stepPage(1)}
-              disabled={currentPage === totalPages}
+              disabled={totalPages === 0 || currentPage === totalPages}
               className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-[#e8eaed] hover:bg-[#5f6368] rounded-full transition disabled:opacity-30 disabled:cursor-not-allowed"
               title="Next page"
             >
@@ -757,7 +805,19 @@ let access = await checkAccess('note', id);
             }}
           />
         ) : (
-          <div className="flex-1 min-h-0 min-w-0 bg-[#525659]" />
+          <div className="flex-1 min-h-0 min-w-0 bg-[#525659] flex flex-col items-center justify-center px-6">
+            {totalPages === 0 && !error && (
+              <div role="status" className="w-full max-w-xs text-center text-[#e8eaed] text-sm">
+                <div>{`Loading document...${loadProgress !== null ? ` ${loadProgress}%` : ''}`}</div>
+                <div className="mt-3 h-1 w-full rounded bg-[#323639] overflow-hidden">
+                  <div
+                    className="h-full bg-[#8ab4f8] transition-all"
+                    style={{ width: `${loadProgress === null ? 0 : loadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         )
       ) : (
       <div 

@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { Transform, pipeline } = require('stream');
 const jwt = require('jsonwebtoken');
 const noteRepo = require('../repositories/noteRepo');
 const userRepo = require('../repositories/userRepo');
@@ -7,6 +8,8 @@ const storage = require('../services/storage');
 const entitlement = require('../utils/entitlement');
 const { respondDbError } = require('../utils/dbErrors');
 const { getJwtSecret } = require('../utils/jwt');
+const { parseRange, isOpenRequest } = require('../utils/httpRange');
+const viewerAccessCache = require('../utils/viewerAccessCache');
 
 const VIEWER_AUDIENCE = 'pdf-view';
 const VIEWER_TOKEN_TTL_SECONDS = 60;
@@ -87,48 +90,63 @@ exports.viewNote = async (req, res) => {
       });
     }
 
-    // The user must still exist and be active.
-    const user = await userRepo.findById(userId);
-    if (!user || !user.isActive) {
-      denied('inactive_user');
-      return res.status(401).json({
-        success: false,
-        message: 'Not authorized, invalid or expired token'
-      });
+    // A request that starts a read (no Range, or a range from byte 0) always gets the full check, the view
+    // log and the usage row. A continuation range may reuse a recent positive result for this user and note.
+    const rawRange = typeof req.headers.range === 'string' ? req.headers.range : null;
+    const range = parseRange(rawRange);
+    const open = isOpenRequest(range);
+
+    let pdfPath = null;
+    const cached = open ? null : viewerAccessCache.get(userId, id);
+    if (cached) {
+      pdfPath = cached.pdfPath;
+    } else {
+      // The user must still exist and be active.
+      const user = await userRepo.findById(userId);
+      if (!user || !user.isActive) {
+        denied('inactive_user');
+        return res.status(401).json({
+          success: false,
+          message: 'Not authorized, invalid or expired token'
+        });
+      }
+
+      const note = await noteRepo.findById(id);
+      if (!note || !entitlement.isVisibleTo(user, note)) {
+        denied('not_found');
+        return res.status(404).json({
+          success: false,
+          message: 'Note not found'
+        });
+      }
+
+      if (!(await entitlement.hasAccess(user, note))) {
+        denied('forbidden');
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. Purchase required.'
+        });
+      }
+
+      if (open) {
+        // View log row; the first view per user also bumps notes.views (one atomic UPDATE).
+        await noteRepo.recordView({ userId: user.id, noteId: note.id, ip: req.ip });
+      }
+      // The PDF is proxied from private Storage; no Storage URL is ever sent to the client.
+      pdfPath = await noteRepo.getPdfPathById(note.id);
+      if (!pdfPath) {
+        console.log('No PDF path found for note:', id);
+        return res.status(404).json({
+          success: false,
+          message: 'PDF file not found'
+        });
+      }
+      viewerAccessCache.set(userId, id, { pdfPath });
     }
 
-    const note = await noteRepo.findById(id);
-    if (!note || !entitlement.isVisibleTo(user, note)) {
-      denied('not_found');
-      return res.status(404).json({
-        success: false,
-        message: 'Note not found'
-      });
-    }
-
-    if (!(await entitlement.hasAccess(user, note))) {
-      denied('forbidden');
-      return res.status(403).json({
-        success: false,
-        message: 'Access denied. Purchase required.'
-      });
-    }
-
-    // View log row; the first view per user also bumps notes.views (one atomic UPDATE).
-    await noteRepo.recordView({ userId: user.id, noteId: note.id, ip: req.ip });
-    // The PDF is proxied from private Storage; no Storage URL is ever sent to the client.
-    const pdfPath = await noteRepo.getPdfPathById(note.id);
-    if (!pdfPath) {
-      console.log('No PDF path found for note:', id);
-      return res.status(404).json({
-        success: false,
-        message: 'PDF file not found'
-      });
-    }
-
-    let pdfStream;
+    let served;
     try {
-      pdfStream = await storage.streamObject(pdfPath);
+      served = await storage.streamObjectRange(pdfPath, range ? rawRange : null);
     } catch (storageError) {
       if (storage.isNotFound(storageError)) {
         return res.status(404).json({
@@ -139,32 +157,54 @@ exports.viewNote = async (req, res) => {
       throw storageError;
     }
 
-    console.log(`viewer_pdf_served user=${user.id} note=${note.id} jti=${jti || '-'} ip=${req.ip}`);
-    res.status(200);
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('X-Robots-Tag', 'noindex, noarchive');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
-    pdfStream.on('error', (streamError) => {
-      console.error('View note stream error:', streamError.message);
-      res.destroy(streamError);
-    });
-    // Count the body bytes actually sent and record them (and the reader) when the response closes.
-    // Fire and forget: it never delays or fails the stream.
-    let bytesSent = 0;
-    pdfStream.on('data', (chunk) => {
-      bytesSent += chunk.length;
+    const setHardenedHeaders = () => {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('X-Robots-Tag', 'noindex, noarchive');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
+    };
+
+    if (served.unsatisfiable) {
+      res.status(416);
+      setHardenedHeaders();
+      res.setHeader('Content-Range', `bytes */${served.size}`);
+      res.setHeader('Content-Length', '0');
+      return res.end();
+    }
+
+    console.log(`viewer_pdf_served user=${userId} note=${id} jti=${jti || '-'} ip=${req.ip} range=${rawRange || '-'}`);
+    res.status(served.status);
+    setHardenedHeaders();
+    res.setHeader('Content-Length', String(Math.max(0, served.end - served.start + 1)));
+    if (served.status === 206) {
+      res.setHeader('Content-Range', `bytes ${served.start}-${served.end}/${served.size}`);
+      res.setHeader('Accept-Ranges', 'bytes');
+    }
+    // Count the body bytes handed to the response; the client closing destroys the upstream read.
+    let counted = 0;
+    const counter = new Transform({
+      transform(chunk, encoding, done) {
+        counted += chunk.length;
+        done(null, chunk);
+      }
     });
     res.on('close', () => {
+      // Only bytes that left the buffer count. A reader is credited only when the whole response was written.
+      const bytes = Math.max(0, counted - (res.writableLength || 0));
+      if (!open && bytes === 0) return;
       usageRepo
-        .recordPdfServed({ userId: user.id, noteId: note.id, bytes: bytesSent })
+        .recordPdfServed({ userId, noteId: id, bytes, complete: res.writableFinished, countRequest: open })
         .catch((usageError) => console.error('Usage record failed:', usageError.code || usageError.name));
     });
-    pdfStream.pipe(res);
+    pipeline(served.stream, counter, res, (streamError) => {
+      if (streamError && streamError.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+        console.error('View note stream error:', streamError.message);
+      }
+    });
   } catch (error) {
     console.error('❌ View note error:', error);
     if (respondDbError(res, error)) return;

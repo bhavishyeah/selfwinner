@@ -5,6 +5,8 @@
 // RATE_LIMIT_IN_TEST=1 (the limiter unit test sets it).
 // The client IP is only accurate behind Railway once `trust proxy` is set (task 5.11).
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
+const { getJwtSecret } = require('../utils/jwt');
 
 const make = ({ windowMs, limit, message, keyGenerator }) =>
   rateLimit({
@@ -62,10 +64,22 @@ const noteUploadLimiter = make({
   message: tooMany,
   keyGenerator: (req) => (req.user && req.user.id ? `u:${req.user.id}` : ipKeyGenerator(req.ip))
 });
-const viewerStreamLimiter = make({ windowMs: 15 * MINUTE, limit: 300, message: tooMany });
+// A first open is about 7 range requests and scrolling a 100-page file about 30 more, so the limit is per
+// verified viewer-token user (students share campus and carrier NAT addresses); IP when there is no valid token.
+const viewerStreamKey = (req) => {
+  try {
+    const decoded = jwt.verify(req.query.token, getJwtSecret(), { audience: 'pdf-view' });
+    if (decoded && decoded.userId) return `u:${decoded.userId}`;
+  } catch (_) {
+    // missing or invalid token: fall through to the IP key
+  }
+  return ipKeyGenerator(req.ip);
+};
+const viewerStreamLimiter = make({ windowMs: 15 * MINUTE, limit: 1500, message: tooMany, keyGenerator: viewerStreamKey });
 
 module.exports = {
   make,
+  viewerStreamKey,
   loginLimiter,
   otpLimiter,
   couponLimiter,

@@ -7,6 +7,7 @@
 const crypto = require('crypto');
 const { Readable } = require('stream');
 const { getSupabase, getSupabaseWithSignal } = require('../config/supabase');
+const { parseRange, resolveRange } = require('../utils/httpRange');
 
 const PDF_TYPE = 'application/pdf';
 
@@ -163,6 +164,50 @@ const createSupabaseDriver = () => {
       }
       return Readable.fromWeb(data.stream());
     },
+    // One streamed read, optionally ranged. `range` is the client's Range header (forwarded only when it
+    // is a single valid bytes range). The timeout covers the wait for response headers only.
+    // Resolves { stream, status, start, end, size, unsatisfiable }; end is size - 1 for a whole object.
+    async open(key, { bucket: name, range } = {}) {
+      const url = new URL(`/storage/v1/object/authenticated/${name || bucketName()}/${key}`, process.env.SUPABASE_URL);
+      const headers = {
+        Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+        apikey: process.env.SUPABASE_SERVICE_ROLE_KEY
+      };
+      if (range && parseRange(range)) headers.Range = range;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), requestTimeoutMs());
+      let res;
+      try {
+        res = await fetch(url, { headers, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (res.status === 404 || res.status === 400) {
+        await res.body?.cancel().catch(() => {});
+        throw notFound(key);
+      }
+      if (res.status === 416) {
+        await res.body?.cancel().catch(() => {});
+        const total = /\/(\d+)$/.exec(res.headers.get('content-range') || '');
+        return { unsatisfiable: true, size: total ? Number(total[1]) : 0 };
+      }
+      if (res.status !== 200 && res.status !== 206) {
+        throw new Error(`Storage read failed: ${await responseMessage(res)}`);
+      }
+      const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(res.headers.get('content-range') || '');
+      let start = 0;
+      let end;
+      let size;
+      if (res.status === 206 && cr) {
+        start = Number(cr[1]);
+        end = Number(cr[2]);
+        size = Number(cr[3]);
+      } else {
+        size = Number(res.headers.get('content-length')) || 0;
+        end = size - 1;
+      }
+      return { stream: Readable.fromWeb(res.body), status: res.status === 206 && cr ? 206 : 200, start, end, size, unsatisfiable: false };
+    },
     async remove(key, { bucket: name } = {}) {
       const { error } = await bucket(name).remove([key]);
       if (error) throw new Error(`Storage delete failed: ${error.message}`);
@@ -275,6 +320,23 @@ const createMemoryDriver = () => {
       if (!objects.has(k)) throw notFound(key);
       return Readable.from([objects.get(k)]);
     },
+    // Same shape as the Supabase driver; the body is emitted in 64 KB chunks.
+    async open(key, opts = {}) {
+      const k = slot(key, opts);
+      if (!objects.has(k)) throw notFound(key);
+      const buf = objects.get(k);
+      const parsed = parseRange(opts.range);
+      const resolved = resolveRange(parsed, buf.length);
+      if (resolved === 'unsatisfiable') return { unsatisfiable: true, size: buf.length };
+      const { start, end } = resolved;
+      const stream = Readable.from(
+        (function* chunks() {
+          for (let at = start; at <= end; at += 65536) yield buf.subarray(at, Math.min(at + 65536, end + 1));
+        })(),
+        { objectMode: false }
+      );
+      return { stream, status: parsed ? 206 : 200, start, end, size: buf.length, unsatisfiable: false };
+    },
     async remove(key, opts) {
       objects.delete(slot(key, opts));
     },
@@ -321,6 +383,16 @@ const uploadObject = (key, buffer) => boundedUpload(key, buffer);
 const uploadBlogImage = (key, buffer, contentType) => boundedUpload(key, buffer, { bucket: blogBucketName(), contentType });
 // Resolves to a Readable; rejects with code STORAGE_NOT_FOUND when the object is missing.
 const streamObject = (key) => getDriver().download(key);
+// Ranged read: { stream, status, start, end, size, unsatisfiable }. A driver without open() (custom test
+// drivers) is read whole through download() and answered as a full 200.
+const streamObjectRange = async (key, rangeHeader) => {
+  const d = getDriver();
+  if (typeof d.open === 'function') return d.open(key, { range: rangeHeader || undefined });
+  const chunks = [];
+  for await (const chunk of await d.download(key)) chunks.push(Buffer.from(chunk));
+  const buf = Buffer.concat(chunks);
+  return { stream: Readable.from(buf.length ? [buf] : []), status: 200, start: 0, end: buf.length - 1, size: buf.length, unsatisfiable: false };
+};
 const deleteObject = (key) => getDriver().remove(key);
 const streamBlogImage = (key) => getDriver().download(key, { bucket: blogBucketName() });
 const deleteBlogImage = (key) => getDriver().remove(key, { bucket: blogBucketName() });
@@ -345,6 +417,7 @@ module.exports = {
   setStorageDriver,
   uploadObject,
   streamObject,
+  streamObjectRange,
   deleteObject,
   uploadBlogImage,
   streamBlogImage,

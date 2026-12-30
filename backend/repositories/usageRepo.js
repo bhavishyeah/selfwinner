@@ -5,19 +5,21 @@
 const { isUuid, run, inTransaction } = require('./_shared');
 const TODAY_SQL = "(now() at time zone 'Asia/Kolkata')::date";
 // The PDF response was sent: count the bytes and the request, and register the user as a reader once.
-const recordPdfServed = ({ userId, noteId, bytes }, client) =>
+const recordPdfServed = ({ userId, noteId, bytes, complete = true, countRequest = true }, client) =>
   inTransaction(client, async (tx) => {
     const n = Number.isFinite(bytes) && bytes > 0 ? Math.floor(bytes) : 0;
+    const req = countRequest ? 1 : 0;
     await tx.query(
       `insert into note_usage_daily (user_id, note_id, day, bytes_served, pdf_requests, last_viewed_at)
-       values ($1, $2, ${TODAY_SQL}, $3, 1, now())
+       values ($1, $2, ${TODAY_SQL}, $3, $4, now())
        on conflict (user_id, note_id, day) do update
          set bytes_served = note_usage_daily.bytes_served + excluded.bytes_served,
-             pdf_requests = note_usage_daily.pdf_requests + 1,
+             pdf_requests = note_usage_daily.pdf_requests + excluded.pdf_requests,
              last_viewed_at = now()`,
-      [userId, noteId, n]
+      [userId, noteId, n, req]
     );
-    if (n === 0) return { newReader: false };
+    // A cut-off download counts the request and bytes but does not make the user a reader.
+    if (!complete || n === 0) return { newReader: false };
     const added = await tx.query(
       'insert into note_readers (note_id, user_id) values ($1, $2) on conflict do nothing returning 1',
       [noteId, userId]
