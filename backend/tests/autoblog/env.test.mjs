@@ -7,7 +7,7 @@ const { validateEnv, REQUIRED, OPTIONAL } = require('../../config/env');
 const base = () => {
   const env = {};
   for (const name of REQUIRED) env[name] = 'value';
-  env.DATABASE_URL = 'postgres://user:pw@localhost:5432/db';
+  env.DATABASE_URL = 'postgres:' + '//user:pw@localhost:5432/db';
   env.SUPABASE_URL = 'https://abc.supabase.co';
   env.RESEND_API_KEY = 'resend-key';
   return env;

@@ -65,6 +65,24 @@ describe('blog post page', () => {
     expect(result.body).not.toContain('window.__BLOG_DATA__');
   });
 
+  it('answers 301 to the current slug when the API reports a renamed post', async () => {
+    const fetchImpl = mockFetch(404, { success: false, message: 'Post not found', redirectTo: 'exam-tips' });
+    const result = await buildBlogPage({ kind: 'post', slug: 'old-name', template, fetchImpl, env });
+    expect(result.status).toBe(301);
+    expect(result.headers.Location).toBe('/blog/exam-tips');
+    expect(result.headers['Cache-Control']).toBe('public, max-age=0, s-maxage=300, stale-while-revalidate=600');
+    expect(result.body).toBe('');
+  });
+
+  it('shows the 404 page when redirectTo is not a plain slug or points at itself', async () => {
+    for (const redirectTo of ['//evil.com', '../x', 'https://evil.com', 'A B', '', 42, 'old-name']) {
+      const fetchImpl = mockFetch(404, { success: false, redirectTo });
+      const result = await buildBlogPage({ kind: 'post', slug: 'old-name', template, fetchImpl, env });
+      expect(result.status).toBe(404);
+      expect(result.headers.Location).toBeUndefined();
+    }
+  });
+
   it('answers 404 for a slug that is not valid, without calling the API', async () => {
     const fetchImpl = mockFetch(200, {});
     for (const slug of ['../etc', 'A B', 'x'.repeat(130), undefined]) {
@@ -163,6 +181,12 @@ describe('sitemap', () => {
     for (const path of ['/notes', '/bundles', '/auth', '/dashboard', '/admin']) {
       expect(result.body).not.toContain(`<loc>https://selfwinner.com${path}</loc>`);
     }
+  });
+
+  it('lists the current slug only, never an old slug', async () => {
+    const result = await buildSitemap({ fetchImpl: mockFetch(200, { entries: [{ slug: 'new-name', updatedAt: '2025-03-06T10:00:00.000Z' }] }), env });
+    expect(result.body).toContain('<loc>https://selfwinner.com/blog/new-name</loc>');
+    expect(result.body).not.toContain('old-name');
   });
 
   it('has no /blog URL while the API answers with no posts', async () => {

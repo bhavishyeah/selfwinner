@@ -26,7 +26,12 @@ exports.getPosts = async (req, res) => {
 exports.getPost = async (req, res) => {
   try {
     const post = await blogRepo.getPublicBySlug(req.params.slug);
-    if (!post) return res.status(404).json({ success: false, message: 'Post not found' });
+    if (!post) {
+      const redirectTo = await blogRepo.findRedirectTarget(req.params.slug);
+      const body = { success: false, message: 'Post not found' };
+      if (redirectTo) body.redirectTo = redirectTo;
+      return res.status(404).json(body);
+    }
     const related = await blogRepo.relatedPublic(post.slug, post.tags, 3);
     res.json({ success: true, post, related });
   } catch (error) {

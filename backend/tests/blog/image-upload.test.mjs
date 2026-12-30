@@ -4,16 +4,18 @@ import request from 'supertest';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const h = require('../bug-condition/helpers/harness.cjs');
+import { buildJpeg, buildPng, buildWebp, vp8x, VP8L } from './image-fixtures.mjs';
 
 let app;
 let admin;
 const bearer = (user) => ({ Authorization: `Bearer ${h.tokenFor(user)}` });
 
 const pad = (head, size = 64) => Buffer.concat([head, Buffer.alloc(Math.max(0, size - head.length), 1)]);
-const PNG = pad(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-const JPG = pad(Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+// Small valid images: uploads are parsed now, so a signature plus padding is no longer accepted.
+const PNG = buildPng();
+const JPG = buildJpeg();
 const GIF = pad(Buffer.from('GIF89a', 'latin1'));
-const WEBP = pad(Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.alloc(4), Buffer.from('WEBP', 'latin1')]));
+const WEBP = buildWebp([vp8x(0), VP8L]);
 const PDF = pad(Buffer.from('%PDF-1.4\n', 'latin1'));
 const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><circle r="5"/></svg>');
 
@@ -45,7 +47,8 @@ describe('POST /api/admin/blog/media', () => {
     const over = await upload(pad(Buffer.from([0xff, 0xd8, 0xff]), 5 * 1024 * 1024 + 1), 'big.jpg', 'image/jpeg');
     expect(over.status).toBe(400);
     expect(over.body.message).toMatch(/5MB/);
-    const exact = await upload(pad(Buffer.from([0xff, 0xd8, 0xff]), 5 * 1024 * 1024), 'ok.jpg', 'image/jpeg');
+    // The padding sits after the image end marker, so the image is valid and exactly 5 MB.
+    const exact = await upload(buildJpeg([], { trailing: Buffer.alloc(5 * 1024 * 1024 - JPG.length, 1) }), 'ok.jpg', 'image/jpeg');
     expect(exact.status).toBe(201);
   });
 

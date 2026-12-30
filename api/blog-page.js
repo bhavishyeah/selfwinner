@@ -14,7 +14,20 @@ export async function buildBlogPage({ kind, slug, tag, page, template, fetchImpl
     if (kind === 'post') {
       if (!isValidSlug(slug)) return notFoundPage(template);
       const { status, body } = await fetchBackendJson(`/api/blog/posts/${encodeURIComponent(slug)}`, opts);
-      if (status === 404) return notFoundPage(template);
+      if (status === 404) {
+        // A renamed post: send the old address to the current one (only a plain slug is followed).
+        if (isValidSlug(body?.redirectTo) && body.redirectTo !== slug) {
+          return {
+            status: 301,
+            headers: {
+              Location: `/blog/${body.redirectTo}`,
+              'Cache-Control': 'public, max-age=0, s-maxage=300, stale-while-revalidate=600'
+            },
+            body: ''
+          };
+        }
+        return notFoundPage(template);
+      }
       if (status !== 200 || !body?.post) return badGatewayPage();
       return postPage(template, { slug, data: { post: body.post, related: body.related || [] } });
     }

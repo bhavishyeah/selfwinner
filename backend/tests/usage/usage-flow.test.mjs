@@ -1,6 +1,7 @@
 // Readers, recently viewed, screen-time heartbeats, bytes served and the admin usage endpoints.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
+import http from 'node:http';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const h = require('../bug-condition/helpers/harness.cjs');
@@ -83,6 +84,73 @@ describe('bytes served', () => {
       expect(Number(row.bytes_served)).toBe(size);
       expect(row.pdf_requests).toBe(1);
     });
+  });
+});
+describe('cut-off and complete downloads', () => {
+  const BIG = 8 * 1024 * 1024;
+  const bigNote = async () => {
+    const note = await h.createNote(admin, { price: 0 });
+    const key = (await h.sql('select pdf_path from notes where id = $1', [note._id]))[0].pdf_path;
+    h.getFakeStorage().objects.set(key, Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(BIG)]));
+    return { note, size: BIG + 9 };
+  };
+  // Real HTTP client: reads a little of the body, then destroys the socket.
+  const readSomeThenDestroy = async (user, note) => {
+    const t = await getToken(user, note);
+    expect(t.status).toBe(200);
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await new Promise((resolve, reject) => {
+        const req = http.get(
+          { host: '127.0.0.1', port: server.address().port, path: `/api/viewer/note/${note._id}?token=${t.body.token}` },
+          (res) => {
+            res.once('data', () => {
+              req.destroy();
+              resolve();
+            });
+          }
+        );
+        req.on('error', () => {});
+        req.on('close', resolve);
+        setTimeout(() => reject(new Error('no data received')), 10000);
+      });
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  };
+  it('adds no reader for a cut-off download but still records the request and the bytes sent', async () => {
+    const { user } = await h.createUser();
+    const { note, size } = await bigNote();
+    await readSomeThenDestroy(user, note);
+    await vi.waitFor(async () => {
+      const row = await usageRow(user, note);
+      expect(row.pdf_requests).toBe(1);
+      expect(Number(row.bytes_served)).toBeLessThan(size);
+    });
+    expect(await readersOf(note)).toBe(0);
+    expect(await h.count('note_readers', `note_id = '${note._id}'`)).toBe(0);
+  });
+  it('credits a reader and the full size for a complete download, once per user', async () => {
+    const { user } = await h.createUser();
+    const { note, size } = await bigNote();
+    await open(user, note);
+    await waitForReaders(note, 1);
+    await vi.waitFor(async () => expect(Number((await usageRow(user, note)).bytes_served)).toBe(size));
+    await open(user, note);
+    await vi.waitFor(async () => expect((await usageRow(user, note)).pdf_requests).toBe(2));
+    expect(await readersOf(note)).toBe(1);
+  });
+  it('recordPdfServed with complete false adds no reader', async () => {
+    const { user } = await h.createUser();
+    const note = await h.createNote(admin, { price: 0 });
+    const repo = h.backendRequire('./repositories/usageRepo');
+    expect(await repo.recordPdfServed({ userId: user._id, noteId: note._id, bytes: 100, complete: false })).toEqual({ newReader: false });
+    expect(await readersOf(note)).toBe(0);
+    expect(Number((await usageRow(user, note)).bytes_served)).toBe(100);
+    expect(await repo.recordPdfServed({ userId: user._id, noteId: note._id, bytes: 100 })).toEqual({ newReader: true });
+    expect(await readersOf(note)).toBe(1);
   });
 });
 describe('recently viewed', () => {
@@ -215,6 +283,18 @@ describe('admin usage', () => {
     expect((await get('?from=2025-04-01&to=2025-03-01', admin)).status).toBe(400);
     expect((await get('?from=nope', admin)).status).toBe(400);
     expect((await get('?from=2020-01-01&to=2025-01-01', admin)).status).toBe(400);
+  });
+  it('allows a range of 180 days, rejects 181, and defaults to 30 days', async () => {
+    const ok = await get('?from=2025-01-01&to=2025-06-30', admin); // 180 days apart
+    expect(ok.status).toBe(200);
+    const tooLong = await get('?from=2024-12-31&to=2025-06-30', admin); // 181 days apart
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.message).toBe('Date range can be at most 180 days (usage data is kept for 180 days)');
+    expect((await get('/export?from=2024-12-31&to=2025-06-30', admin)).status).toBe(400);
+    const def = await get('', admin);
+    expect(def.status).toBe(200);
+    const days = (Date.parse(def.body.period.to) - Date.parse(def.body.period.from)) / 86400000;
+    expect(days).toBe(29);
   });
   it('exports a CSV that neutralises formula cells and writes an audit row', async () => {
     const { user } = await h.createUser();

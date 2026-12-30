@@ -222,7 +222,7 @@ const AdminAutoBlog: React.FC = () => {
             <button type="button" className={btnClass} disabled={busy} onClick={() => saveSettings({ paused: !settings.paused })}>
               {settings.paused ? 'Resume' : 'Pause'}
             </button>
-            <div className="flex items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <label className="text-sm font-medium text-slate-700">
                 Daily limit
                 <input
@@ -273,7 +273,7 @@ const AdminAutoBlog: React.FC = () => {
             ))}
           </div>
           <div className="mt-4 flex flex-wrap items-end gap-4">
-            <div className="flex items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <label className="text-sm font-medium text-slate-700">
                 News drafts per day (max)
                 <input
@@ -332,7 +332,7 @@ const AdminAutoBlog: React.FC = () => {
               onChange={(e) => setNotes(e.target.value)}
             />
           </label>
-          <div className="sm:col-span-4 flex items-center gap-3">
+          <div className="sm:col-span-4 flex flex-wrap items-center gap-3">
             <button type="submit" className={primaryBtn} disabled={busy || !title.trim()}>Add topic</button>
             {mathsHint && <span className="text-xs text-slate-500">Maths posts need notes: chapter, exercise, question range (up to 4 questions per post).</span>}
           </div>

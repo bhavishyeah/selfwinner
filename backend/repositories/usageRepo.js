@@ -3,6 +3,8 @@
 // served (note_usage_daily). The day is the Asia/Kolkata calendar date. All values are $n parameters;
 // sort keys and directions come from the constants below, never from input.
 const { isUuid, run, inTransaction } = require('./_shared');
+// Daily usage rows are kept this many days (server.js sweep) and usageRange refuses wider spans.
+const USAGE_RETENTION_DAYS = 180;
 const TODAY_SQL = "(now() at time zone 'Asia/Kolkata')::date";
 // The PDF response was sent: count the bytes and the request, and register the user as a reader once.
 const recordPdfServed = ({ userId, noteId, bytes, complete = true, countRequest = true }, client) =>
@@ -136,4 +138,4 @@ const deleteOlderThan = async (days, client) => {
   const { rowCount } = await run(client)(`delete from note_usage_daily where day < ${TODAY_SQL} - $1::int`, [days]);
   return rowCount;
 };
-module.exports = { recordPdfServed, addScreenTime, summary, notesReport, usersForNote, exportRows, deleteOlderThan };
+module.exports = { USAGE_RETENTION_DAYS, recordPdfServed, addScreenTime, summary, notesReport, usersForNote, exportRows, deleteOlderThan };

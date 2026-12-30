@@ -35,7 +35,10 @@ beforeEach(() => {
   (URL as any).createObjectURL = vi.fn(() => 'blob:x');
   (URL as any).revokeObjectURL = vi.fn();
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/'); // Admin writes ?section= on every section change
+});
 
 describe('admin Usage section', () => {
   const open = async () => {
@@ -59,6 +62,13 @@ describe('admin Usage section', () => {
     fireEvent.click(screen.getByText('FOC PYQs'));
     expect(await screen.findByText('asha@example.test')).toBeTruthy();
     expect(svc.getAdminUsageForNote).toHaveBeenCalledWith('n1', expect.objectContaining({ from: expect.any(String) }));
+  });
+  it('shows the retention notice and limits the From date to 180 days before To', async () => {
+    await open();
+    expect(screen.getByText('Usage data is kept for 180 days.')).toBeTruthy();
+    const to = (screen.getByLabelText('To') as HTMLInputElement).value;
+    const expected = new Date(Date.parse(`${to}T00:00:00Z`) - 180 * 86400000).toISOString().slice(0, 10);
+    expect((screen.getByLabelText('From') as HTMLInputElement).min).toBe(expected);
   });
   it('exports the CSV', async () => {
     await open();

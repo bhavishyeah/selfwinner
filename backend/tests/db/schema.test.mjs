@@ -21,6 +21,7 @@ const APP_TABLES = [
   'auto_blog_topics',
   'blog_media',
   'blog_posts',
+  'blog_slug_redirects',
   'bundle_notes',
   'bundles',
   'contact_messages',

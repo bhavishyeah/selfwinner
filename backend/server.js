@@ -35,8 +35,8 @@ connectDB()
     setInterval(() => {
       otpRepo.deleteExpired().catch((err) => console.error('OTP cleanup failed:', err.code || err.name));
     }, 10 * 60 * 1000).unref();
-    // Per-user daily usage rows are kept for 180 days.
-    const sweepUsage = () => usageRepo.deleteOlderThan(180).catch((err) => console.error('Usage cleanup failed:', err.code || err.name));
+    // Per-user daily usage rows are kept for USAGE_RETENTION_DAYS (180) days.
+    const sweepUsage = () => usageRepo.deleteOlderThan(usageRepo.USAGE_RETENTION_DAYS).catch((err) => console.error('Usage cleanup failed:', err.code || err.name));
     sweepUsage();
     setInterval(sweepUsage, 24 * 60 * 60 * 1000).unref();
     // Semi-automatic AI blog drafts (never published; off without a Gemini key, in tests or when AUTO_BLOG_SCHEDULER=0).

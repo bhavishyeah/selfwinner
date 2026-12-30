@@ -98,6 +98,12 @@ const slugify = (value) =>
 
 const isValidSlug = (slug) => typeof slug === 'string' && slug.length >= 1 && slug.length <= MAX_SLUG && SLUG_RE.test(slug);
 
+// Slugs that would collide with blog routes (/blog/tag, /blog/page) or feed and admin-style paths.
+const RESERVED_SLUGS = ['tag', 'tags', 'page', 'rss', 'feed', 'new', 'sitemap'];
+const isReservedSlug = (slug) => RESERVED_SLUGS.includes(slug);
+// For a slug derived from a title: a reserved result gets "-post" instead of an error.
+const avoidReservedSlug = (slug) => (isReservedSlug(slug) ? `${slug}-post` : slug);
+
 // Accepts an array or a comma separated string; returns unique tag slugs (not limited in count).
 const normalizeTags = (input) => {
   const list = Array.isArray(input) ? input : typeof input === 'string' ? input.split(',') : [];
@@ -110,4 +116,4 @@ const normalizeTags = (input) => {
   return out;
 };
 
-module.exports = { sanitizeBody, sanitizePlain, slugify, isValidSlug, normalizeTags, MEDIA_SRC_RE, MAX_TAG, MAX_SLUG };
+module.exports = { sanitizeBody, sanitizePlain, slugify, isValidSlug, normalizeTags, RESERVED_SLUGS, isReservedSlug, avoidReservedSlug, MEDIA_SRC_RE, MAX_TAG, MAX_SLUG };

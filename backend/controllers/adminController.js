@@ -598,7 +598,8 @@ exports.updateAdminNotification = async (req, res) => {
   }
 };
 // Usage reports. Dates are YYYY-MM-DD (Asia/Kolkata days, the same day the usage rows are keyed by);
-// the default range is the last 30 days and the span is at most 366 days.
+// the default range is the last 30 days and the span is at most USAGE_RETENTION_DAYS (180) days,
+// the same window the usage rows are kept for.
 const ymd = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(date);
 const parseDay = (value) => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -610,7 +611,10 @@ const usageRange = (query) => {
   const from = query.from === undefined || query.from === '' ? ymd(new Date(parseDay(to) ? parseDay(to).getTime() - 29 * 86400000 : Date.now())) : query.from;
   const a = parseDay(from);
   const b = parseDay(to);
-  if (!a || !b || a > b || (b - a) / 86400000 > 366) throw new Reject(400, 'Invalid date range');
+  if (!a || !b || a > b) throw new Reject(400, 'Invalid date range');
+  if ((b - a) / 86400000 > usageRepo.USAGE_RETENTION_DAYS) {
+    throw new Reject(400, 'Date range can be at most 180 days (usage data is kept for 180 days)');
+  }
   return { from, to };
 };
 exports.getUsage = async (req, res) => {

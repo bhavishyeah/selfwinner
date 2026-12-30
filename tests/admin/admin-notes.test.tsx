@@ -38,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/'); // Admin writes ?section= on every section change
 });
 
 const openNotes = async () => {

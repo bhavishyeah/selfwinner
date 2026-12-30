@@ -140,7 +140,7 @@ const PostList: React.FC<{ onNew: () => void; onEdit: (id: string) => void; refr
     <div className="rounded-xl border border-slate-200 bg-white p-5">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <form
-          className="flex flex-1 gap-2"
+          className="flex min-w-0 flex-1 gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             setPage(1);
@@ -453,9 +453,9 @@ const PostEditor: React.FC<{ postId: string | null; onClose: (changed: boolean) 
 
         <div>
           <span className="mb-1 block text-sm font-medium text-slate-700">Cover image</span>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {form.coverImageUrl && <img src={form.coverImageUrl} alt="Cover" className="h-16 w-24 rounded-lg object-cover" />}
-            <input type="file" aria-label="Cover image" accept="image/jpeg,image/png,image/webp,image/gif" onChange={onCover} className="text-sm" />
+            <input type="file" aria-label="Cover image" accept="image/jpeg,image/png,image/webp,image/gif" onChange={onCover} className="min-w-0 max-w-full text-sm" />
             {form.coverMediaId && (
               <button type="button" onClick={() => update({ coverMediaId: null, coverImageUrl: null })} className={btnClass}>Remove</button>
             )}
@@ -537,7 +537,7 @@ const PostEditor: React.FC<{ postId: string | null; onClose: (changed: boolean) 
         {!live && <button type="button" onClick={onPublishNow} disabled={busy} className={primaryBtn}>Publish now</button>}
         {(live || scheduled) && <button type="button" onClick={onUnpublish} disabled={busy} className={btnClass}>Unpublish</button>}
         {!live && (
-          <div className="flex items-end gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <div>
               <label htmlFor="blog-schedule" className="block text-xs font-medium text-slate-500">Schedule for</label>
               <input id="blog-schedule" type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
@@ -549,8 +549,8 @@ const PostEditor: React.FC<{ postId: string | null; onClose: (changed: boolean) 
       </div>
 
       {preview && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6" aria-label="Preview">
-          <div className="mb-4 flex items-center justify-between">
+        <div className="max-w-full overflow-x-auto break-words rounded-xl border border-slate-200 bg-white p-6" aria-label="Preview">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Preview (as sanitized by the server)</p>
             <button type="button" onClick={() => setPreview(null)} className={btnClass}>Close preview</button>
           </div>

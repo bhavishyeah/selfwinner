@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const h = require('../bug-condition/helpers/harness.cjs');
+import { buildPng } from './image-fixtures.mjs';
 
 let app;
 let admin;
@@ -115,7 +116,7 @@ describe('public responses', () => {
     const up = await request(app)
       .post('/api/admin/blog/media')
       .set(bearer(admin))
-      .attach('image', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]), { filename: 'c.png', contentType: 'image/png' });
+      .attach('image', buildPng(), { filename: 'c.png', contentType: 'image/png' });
     await request(app).put(`/api/admin/blog/posts/${live.id}`).set(bearer(admin)).send({ coverMediaId: up.body.media.id });
 
     const responses = [

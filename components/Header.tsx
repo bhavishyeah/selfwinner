@@ -234,6 +234,9 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout }) => {
 
             {/* Desktop Auth Buttons */}
             <div className="hidden min-[1100px]:flex items-center gap-2 flex-shrink-0">
+              <button type="button" onClick={openSettings} aria-label="Cookie settings" title="Cookie settings" className="w-9 h-9 rounded-lg text-gray-500 hover:text-gray-700 hover:bg-gray-100 border border-gray-200">
+                <i className="fas fa-cookie-bite" aria-hidden="true"></i>
+              </button>
               {user ? (
                 <>
                   {isAdmin && (

@@ -18,7 +18,7 @@ const { readMigrations } = require('../../db/migrate.js');
 const { ensureBucket, serviceClient, bucketName, blogBucketName, BLOG_BUCKET_OPTIONS } = require('../../db/setup-storage.js');
 
 const APP_TABLES = [
-  'admin_audit_logs', 'blog_media', 'blog_posts', 'bundle_notes', 'bundles', 'contact_messages', 'coupon_items',
+  'admin_audit_logs', 'blog_media', 'blog_posts', 'blog_slug_redirects', 'bundle_notes', 'bundles', 'contact_messages', 'coupon_items',
   'coupon_redemptions', 'coupons', 'note_readers', 'note_usage_daily', 'notes', 'notifications', 'otps', 'profiles',
   'purchases', 'settings', 'users', 'view_logs'
 ];

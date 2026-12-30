@@ -101,6 +101,29 @@ const getPublicBySlug = async (slug, client) => {
   return toPublicPost(rows[0], { withBody: true });
 };
 
+// Redirects point at a post id, so every old slug of a post finds its current slug after any number of renames.
+const recordRedirect = async (oldSlug, postId, client) => {
+  await run(client)(
+    `insert into blog_slug_redirects (old_slug, post_id) values ($1, $2)
+     on conflict (old_slug) do update set post_id = excluded.post_id`,
+    [String(oldSlug), postId]
+  );
+};
+
+const clearRedirect = async (slug, client) => {
+  await run(client)('delete from blog_slug_redirects where old_slug = $1', [String(slug)]);
+};
+
+// The current slug of the public post an old slug belonged to, or null.
+const findRedirectTarget = async (slug, client) => {
+  const { rows } = await run(client)(
+    `select p.slug from blog_slug_redirects r join blog_posts p on p.id = r.post_id
+      where r.old_slug = $1 and p.status = 'published' and p.published_at <= now()`,
+    [String(slug)]
+  );
+  return rows[0] ? rows[0].slug : null;
+};
+
 const relatedPublic = async (slug, tags, limit = 3, client) => {
   const { rows } = await run(client)(
     `select ${LIST_COLUMNS} from blog_posts
@@ -163,6 +186,8 @@ const slugExists = async (slug, excludeId, client) => {
 };
 
 const create = async (f, client) => {
+  // A new post that takes someone's old slug wins: the old redirect goes away.
+  await clearRedirect(f.slug, client);
   const { rows } = await run(client)(
     `insert into blog_posts
        (slug, title, excerpt, body_html, body_text, reading_minutes, cover_media_id, tags, seo_title, seo_description,
@@ -259,11 +284,43 @@ const mediaExists = async (id, client) => {
   return rows.length > 0;
 };
 
+// Ids of the images a post uses: its cover and every /blog-media/<uuid> in its body.
+const BODY_MEDIA_RE = /\/blog-media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+const mediaIdsOfPost = (post) => {
+  const ids = new Set();
+  if (post && isUuid(post.coverMediaId)) ids.add(post.coverMediaId.toLowerCase());
+  const body = (post && post.bodyHtml) || '';
+  for (const m of body.matchAll(BODY_MEDIA_RE)) ids.add(m[1].toLowerCase());
+  return [...ids];
+};
+// Deletes the listed images that no other post uses and returns their storage keys.
+const deleteUnreferencedMedia = async (ids, postId, client) => {
+  const keys = [];
+  for (const id of ids) {
+    const { rows } = await run(client)(
+      `delete from blog_media m
+        where m.id = $1
+          and not exists (
+            select 1 from blog_posts p
+             where p.id <> $2 and (p.cover_media_id = m.id or p.body_html ilike '%/blog-media/' || m.id::text || '%')
+          )
+        returning storage_key`,
+      [id, postId]
+    );
+    if (rows[0]) keys.push(rows[0].storage_key);
+  }
+  return keys;
+};
 module.exports = {
+  mediaIdsOfPost,
+  deleteUnreferencedMedia,
   toPublicPost,
   toAdminPost,
   listPublic,
   getPublicBySlug,
+  recordRedirect,
+  clearRedirect,
+  findRedirectTarget,
   relatedPublic,
   sitemapEntries,
   listAdmin,

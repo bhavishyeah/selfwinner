@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import Seo from '../components/Seo';
 import ArticleBody from '../components/blog/ArticleBody';
 import GoogleAd from '../components/GoogleAd';
@@ -13,6 +13,7 @@ type State = { slug: string; data: BlogPostData | null; notFound: boolean; error
 
 const BlogPost: React.FC = () => {
   const { slug = '' } = useParams();
+  const navigate = useNavigate();
   const initial = useRef(readBlogData<BlogPostData>('post', { slug }));
   const [state, setState] = useState<State>({ slug: initial.current ? slug : '', data: initial.current, notFound: false, error: '' });
 
@@ -27,7 +28,11 @@ const BlogPost: React.FC = () => {
       .then((data) => !cancelled && setState({ slug, data, notFound: false, error: '' }))
       .catch((err) => {
         if (cancelled) return;
-        if (err?.response?.status === 404) setState({ slug, data: null, notFound: true, error: '' });
+        const redirectTo = err?.response?.data?.redirectTo;
+        if (err?.response?.status === 404 && typeof redirectTo === 'string' && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(redirectTo) && redirectTo !== slug) {
+          // The post was renamed: follow it to the current address.
+          navigate(`/blog/${redirectTo}`, { replace: true });
+        } else if (err?.response?.status === 404) setState({ slug, data: null, notFound: true, error: '' });
         else setState({ slug, data: null, notFound: false, error: errorMessage(err, 'Could not load this post') });
       });
     return () => {

@@ -103,6 +103,23 @@ describe('blog post', () => {
     await waitFor(() => expect(document.querySelector('meta[name="robots"]')?.getAttribute('content')).toContain('noindex'));
   });
 
+  it('follows redirectTo from a 404 to the new slug with a replace navigation', async () => {
+    get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/old-name')) throw { response: { status: 404, data: { message: 'Post not found', redirectTo: 'exam-tips' } } };
+      return { data: { post: { ...summary(), bodyHtml: '<p>Start early.</p>' }, related: [] } };
+    });
+    renderAt('/blog/old-name');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Exam tips' })).toBeTruthy();
+    expect(screen.queryByText('Post not found')).toBeNull();
+    expect(get.mock.calls.map((c) => c[0])).toEqual(['/blog/posts/old-name', '/blog/posts/exam-tips']);
+  });
+
+  it('ignores a redirectTo that is not a plain slug', async () => {
+    get.mockRejectedValue({ response: { status: 404, data: { message: 'Post not found', redirectTo: '//evil.com' } } });
+    renderAt('/blog/missing');
+    expect(await screen.findByText('Post not found')).toBeTruthy();
+  });
+
   it('shows an error (not a 404) when the API fails', async () => {
     get.mockRejectedValue({ response: { status: 500, data: { message: 'Server error' } } });
     renderAt('/blog/exam-tips');

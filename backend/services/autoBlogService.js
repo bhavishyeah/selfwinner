@@ -9,7 +9,7 @@ const gemini = require('./geminiClient');
 const prompts = require('./autoBlogPrompts');
 const guards = require('./autoBlogGuards');
 const newsFeeds = require('./newsFeeds');
-const { sanitizeBody, sanitizePlain, slugify, normalizeTags } = require('../utils/blogSanitizer');
+const { sanitizeBody, sanitizePlain, slugify, normalizeTags, avoidReservedSlug } = require('../utils/blogSanitizer');
 const { REVIEWER_NOTE_MARKER } = require('../utils/reviewerNote');
 
 const MIN_GAP_MS = 3 * 60 * 60 * 1000;
@@ -114,7 +114,7 @@ const selfCheck = async (topic, html) => {
 };
 
 const pickSlug = async (title) => {
-  const base = slugify(title).slice(0, 110).replace(/-+$/g, '');
+  const base = avoidReservedSlug(slugify(title).slice(0, 110).replace(/-+$/g, ''));
   if (!base) throw new RunFailure('guard', 'title cannot make a slug');
   if (!(await blogRepo.slugExists(base))) return base;
   for (let n = 2; n <= 5; n += 1) {

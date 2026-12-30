@@ -6,8 +6,9 @@ const { withTransaction } = require('../config/db');
 const { isUuid } = require('../repositories/_shared');
 const { respondDbError } = require('../utils/dbErrors');
 const { logAdminAction } = require('../utils/auditLog');
-const { sanitizeBody, sanitizePlain, slugify, isValidSlug, normalizeTags } = require('../utils/blogSanitizer');
+const { sanitizeBody, sanitizePlain, slugify, isValidSlug, normalizeTags, isReservedSlug, avoidReservedSlug } = require('../utils/blogSanitizer');
 const { hasReviewerNote } = require('../utils/reviewerNote');
+const { stripImageMetadata, INVALID_IMAGE } = require('../utils/imageMetadata');
 
 // A deliberate HTTP answer; thrown inside a transaction it rolls the change back.
 class Reject extends Error {
@@ -83,9 +84,10 @@ const readFields = async (body, { current, req }) => {
 
   const wantsSlug = b.slug !== undefined && b.slug !== null && String(b.slug).trim() !== '';
   if (wantsSlug || creating) {
-    const slug = wantsSlug ? String(b.slug).trim().toLowerCase() : slugify(f.title);
+    const slug = wantsSlug ? String(b.slug).trim().toLowerCase() : avoidReservedSlug(slugify(f.title));
     if (!isValidSlug(slug)) throw new Reject(400, 'slug may contain only lowercase letters, numbers and single hyphens (1 to 120 characters)');
     if (!current || slug !== current.slug) {
+      if (isReservedSlug(slug)) throw new Reject(400, 'That slug is reserved. Choose another.');
       if (await blogRepo.slugExists(slug, current && current.id)) throw new Reject(409, 'A post with this slug already exists');
       f.slug = slug;
     }
@@ -139,8 +141,13 @@ exports.updatePost = async (req, res) => {
     if (!current) return res.status(404).json({ success: false, message: 'Post not found' });
     const f = await readFields(req.body, { current, req });
     const post = await withTransaction(async (tx) => {
+      // A post that has gone live once keeps answering on its old address; a draft never published records nothing.
+      const renamed = f.slug !== undefined && f.slug !== current.slug;
+      const wasPublished = current.publishedAt && new Date(current.publishedAt).getTime() <= Date.now();
+      if (renamed) await blogRepo.clearRedirect(f.slug, tx);
       const updated = await blogRepo.update(current.id, { ...f, userId: req.user.id }, tx);
       if (!updated) throw new Reject(404, 'Post not found');
+      if (renamed && wasPublished) await blogRepo.recordRedirect(current.slug, current.id, tx);
       // Only the names of the changed fields are logged.
       const changed = Object.keys(f).filter((k) => !['bodyText', 'readingMinutes'].includes(k));
       await audit(req, 'BLOG_POST_UPDATED', updated, { changed }, tx);
@@ -157,10 +164,21 @@ exports.deletePost = async (req, res) => {
   try {
     const current = await blogRepo.getAdmin(req.params.id);
     if (!current) return res.status(404).json({ success: false, message: 'Post not found' });
-    await withTransaction(async (tx) => {
+    const mediaIds = blogRepo.mediaIdsOfPost(current);
+    const keys = await withTransaction(async (tx) => {
       await blogRepo.remove(current.id, tx);
+      const removed = await blogRepo.deleteUnreferencedMedia(mediaIds, current.id, tx);
       await audit(req, 'BLOG_POST_DELETED', current, {}, tx);
+      return removed;
     });
+    // Storage cleanup is best effort: a failure leaves an orphan object but never fails the delete.
+    for (const key of keys) {
+      try {
+        await storage.deleteBlogImage(key);
+      } catch (error) {
+        console.error(`Orphaned blog image ${key} after deleting post ${current.id}:`, error.message);
+      }
+    }
     res.json({ success: true, message: 'Post deleted' });
   } catch (error) {
     fail(res, 'Delete blog post', error);
@@ -220,14 +238,23 @@ exports.previewPost = async (req, res) => {
 exports.uploadMedia = async (req, res) => {
   const file = req.file;
   if (!file) return res.status(400).json({ success: false, message: 'An image file is required' });
+  let clean;
+  try {
+    clean = stripImageMetadata(file.buffer, file.detectedType);
+  } catch (error) {
+    if (error && error.code === INVALID_IMAGE) {
+      return res.status(400).json({ success: false, message: 'This image file is damaged or not supported' });
+    }
+    return fail(res, 'Upload blog image', error);
+  }
   const key = storage.blogObjectKey(file.detectedType);
   let stored = false;
   try {
-    await storage.uploadBlogImage(key, file.buffer, file.detectedType);
+    await storage.uploadBlogImage(key, clean, file.detectedType);
     stored = true;
     const media = await withTransaction(async (tx) => {
       const created = await blogRepo.createMedia(
-        { storageKey: key, contentType: file.detectedType, byteSize: file.buffer.length, uploadedBy: req.user.id },
+        { storageKey: key, contentType: file.detectedType, byteSize: clean.length, uploadedBy: req.user.id },
         tx
       );
       await logAdminAction(

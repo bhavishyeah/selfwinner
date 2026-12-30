@@ -22,6 +22,7 @@ import {
 } from '../services/adminService';
 
 import AdminUsage from './admin/AdminUsage';
+import AdminSectionSwitcher, { useIsPhoneLayout } from '../components/admin/AdminSectionSwitcher';
 // Loaded on demand so the blog editor (TipTap) is not part of the main bundle.
 const AdminBlog = React.lazy(() => import('./admin/AdminBlog'));
 const AdminAutoBlog = React.lazy(() => import('./admin/AdminAutoBlog'));
@@ -44,8 +45,28 @@ const sections: { key: SectionKey; label: string; icon: string }[] = [
   { key: 'autoblog', label: 'Auto-blog', icon: 'fa-robot' }
 ];
 
+// ?section=<key> deep link. Unknown or missing values open Upload.
+const readSectionFromUrl = (): SectionKey => {
+  if (typeof window === 'undefined') return 'upload';
+  const value = new URLSearchParams(window.location.search).get('section');
+  return sections.find((s) => s.key === value)?.key || 'upload';
+};
+
 const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
-  const [activeSection, setActiveSection] = useState<SectionKey>('upload');
+  const [activeSection, setActiveSection] = useState<SectionKey>(readSectionFromUrl);
+  const isPhoneLayout = useIsPhoneLayout();
+  const sectionChanged = useRef(false);
+
+  useEffect(() => {
+    if (!sectionChanged.current) {
+      sectionChanged.current = true;
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('section', activeSection);
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  }, [activeSection]);
+
     const [stats, setStats] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [search, setSearch] = useState('');
@@ -185,14 +206,25 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
 
         <main className="min-w-0 lg:h-full lg:overflow-y-auto">
           <header className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 backdrop-blur px-4 py-3 sm:px-6">
-            <div className="flex items-center justify-between">
-              <div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
                 <p className="text-xs uppercase tracking-wide text-slate-400">Admin Panel</p>
-                <h2 className="text-lg font-bold text-slate-900">{sections.find((s) => s.key === activeSection)?.label}</h2>
+                <h2 className="truncate text-lg font-bold text-slate-900">{sections.find((s) => s.key === activeSection)?.label}</h2>
               </div>
-              <button onClick={() => (onLogout ? onLogout() : authService.logout())} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Logout</button>
+              <button onClick={() => (onLogout ? onLogout() : authService.logout())} className="shrink-0 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Logout</button>
             </div>
           </header>
+
+          {isPhoneLayout && (
+            <AdminSectionSwitcher
+              sections={sections}
+              active={activeSection}
+              onSelect={(key) => {
+                setActiveSection(key as SectionKey);
+                window.scrollTo(0, 0);
+              }}
+            />
+          )}
 
           <section className="p-4 sm:p-6">
             {loading ? (
@@ -270,9 +302,9 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                         <input className="rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Semester" value={uploadForm.semester} onChange={(e) => setUploadForm({ ...uploadForm, semester: e.target.value })} required />
                         <input className="rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Subject" value={uploadForm.subject} onChange={(e) => setUploadForm({ ...uploadForm, subject: e.target.value })} required />
                         <input type="number" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Price" value={uploadForm.price} onChange={(e) => setUploadForm({ ...uploadForm, price: e.target.value })} required />
-                        <input type="file" accept="application/pdf" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" onChange={(e) => setUploadForm({ ...uploadForm, file: e.target.files?.[0] || null })} required />
+                        <input type="file" accept="application/pdf" className="w-full min-w-0 rounded-lg border border-slate-200 px-3 py-2 text-sm" onChange={(e) => setUploadForm({ ...uploadForm, file: e.target.files?.[0] || null })} required />
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button disabled={uploadLoading} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{uploadLoading ? 'Uploading...' : 'Upload Note'}</button>
                         {uploadLoading && (
                           <button type="button" onClick={() => uploadAbort.current?.abort()} className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700">Cancel upload</button>
@@ -315,7 +347,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                   <div className="rounded-xl border border-slate-200 bg-white p-5">
                     <div className="mb-4 flex flex-col gap-3 sm:flex-row">
                       <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by email" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-                      <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                      <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm sm:w-auto">
                         <option value="">All roles</option>
                         <option value="student">Student</option>
                         <option value="admin">Admin</option>
@@ -371,8 +403,8 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                       <button className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white" onClick={async () => { const r = await getAdminNotes({ status: noteStatus }); setNotes(r.notes || []); }}>Filter</button>
                     </div>
                     <div className="overflow-auto">
-                      <table className="w-full min-w-[860px] text-sm">
-                        <thead>
+                      <table className="block w-full text-sm md:table md:min-w-[860px]">
+                        <thead className="hidden md:table-header-group">
                           <tr className="border-b border-slate-200 text-left text-slate-500">
                             <th className="py-2">Title</th>
                             <th>Status</th>
@@ -380,14 +412,14 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                             <th>Actions</th>
                           </tr>
                         </thead>
-                        <tbody>
+                        <tbody className="block md:table-row-group">
                           {notes.slice((notesPage - 1) * 10, notesPage * 10).map((n) => (
-                            <tr key={n._id} className="border-b border-slate-100">
-                              <td className="py-2">{n.title}</td>
-                              <td>{isPublished(n) ? 'Published' : 'Hidden'}{n.featured ? ' (Featured)' : ''}</td>
-                              <td>₹{n.price}</td>
-                              <td>
-                                <div className="flex gap-2">
+                            <tr key={n._id} className="block border-b border-slate-100 py-2 md:table-row md:py-0">
+                              <td className="block break-words py-1 font-medium md:table-cell md:py-2 md:font-normal">{n.title}</td>
+                              <td className="block py-0.5 before:content-[attr(data-label)] md:table-cell md:py-0 md:before:content-none" data-label="Status: ">{isPublished(n) ? 'Published' : 'Hidden'}{n.featured ? ' (Featured)' : ''}</td>
+                              <td className="block py-0.5 before:content-[attr(data-label)] md:table-cell md:py-0 md:before:content-none" data-label="Price: ">₹{n.price}</td>
+                              <td className="block py-1 md:table-cell md:py-0">
+                                <div className="flex flex-wrap gap-2">
                                   <button onClick={() => togglePublished(n)} className={`rounded px-2 py-1 ${isPublished(n) ? 'bg-slate-100 text-slate-700' : 'bg-emerald-100 text-emerald-700'}`}>{isPublished(n) ? 'Hide' : 'Publish'}</button>
                                   <button onClick={async () => { await updateAdminNote(n._id, { featured: !n.featured }); setNotes((prev) => prev.map((x) => x._id === n._id ? { ...x, featured: !x.featured } : x)); }} className="rounded bg-amber-100 px-2 py-1 text-amber-700">{n.featured ? 'Unfeature' : 'Feature'}</button>
                                   <button onClick={() => setEditingNote(n)} className="rounded bg-blue-100 px-2 py-1 text-blue-700">Edit</button>
@@ -529,7 +561,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                               <td>{n.status}</td>
                               <td>{new Date(n.createdAt).toLocaleString()}</td>
                               <td>
-                                <div className="flex gap-2">
+                                <div className="flex flex-wrap gap-2">
                                   {n.status === 'scheduled' && (
                                     <button className="rounded bg-amber-100 px-2 py-1 text-xs" onClick={async () => { const updated = await updateAdminNotification(n._id, { status: 'sent' }); setNotifications((prev) => prev.map((x) => x._id === updated._id ? updated : x)); }}>Mark Sent</button>
                                   )}
@@ -547,7 +579,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                 {/* ── AUDIT ── */}
                 {activeSection === 'audit' && (
                   <div className="rounded-xl border border-slate-200 bg-white p-5 overflow-auto">
-                    <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
                       <div><h3 className="text-lg font-semibold">Audit Log</h3></div>
                       <input className="rounded border border-slate-200 px-2 py-1 text-sm" placeholder="Action" value={auditFilter.actionType} onChange={(e) => setAuditFilter({ ...auditFilter, actionType: e.target.value })} />
                       <input className="rounded border border-slate-200 px-2 py-1 text-sm" placeholder="Admin email" value={auditFilter.adminEmail} onChange={(e) => setAuditFilter({ ...auditFilter, adminEmail: e.target.value })} />
@@ -619,7 +651,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                         <input className="w-full rounded border border-slate-200 px-3 py-2 text-sm" value={editingNote.subject || ''} onChange={(e) => setEditingNote({ ...editingNote, subject: e.target.value })} placeholder="Subject" />
                         <input className="w-full rounded border border-slate-200 px-3 py-2 text-sm" type="number" value={editingNote.price || 0} onChange={(e) => setEditingNote({ ...editingNote, price: Number(e.target.value) })} placeholder="Price" />
                       </div>
-                      <div className="mt-4 flex justify-end gap-2">
+                      <div className="mt-4 flex flex-wrap justify-end gap-2">
                         <button className="rounded border px-3 py-2 text-sm" onClick={() => setEditingNote(null)}>Cancel</button>
                         <button className="rounded bg-purple-600 px-3 py-2 text-sm text-white" onClick={async () => { const updated = await updateAdminNote(editingNote._id, { title: editingNote.title, subject: editingNote.subject, price: editingNote.price }); setNotes((prev) => prev.map((n) => n._id === updated._id ? updated : n)); setEditingNote(null); }}>Save</button>
                       </div>
@@ -647,7 +679,7 @@ const Admin: React.FC<{ onLogout?: () => void }> = ({ onLogout }) => {
                         </select>
                         <input className="rounded border border-slate-200 px-2 py-2 text-sm" type="number" placeholder="Amount" disabled={refundForm.refundType !== 'partial'} value={refundForm.refundAmount} onChange={(e) => setRefundForm({ ...refundForm, refundAmount: e.target.value })} />
                       </div>
-                      <div className="mt-4 flex justify-end gap-2">
+                      <div className="mt-4 flex flex-wrap justify-end gap-2">
                         <button className="rounded border px-3 py-2 text-sm" onClick={() => setSelectedTx(null)}>Close</button>
                         {selectedTx.status !== 'refunded' && (
                           <button className="rounded bg-rose-600 px-3 py-2 text-sm text-white" onClick={async () => { const updated = await refundAdminTransaction(selectedTx._id, { reason: refundForm.reason || 'Admin refund', refundType: refundForm.refundType as any, refundAmount: refundForm.refundType === 'partial' ? Number(refundForm.refundAmount || 0) : undefined }); setTransactions((prev) => prev.map((t) => t._id === updated._id ? updated : t)); setSelectedTx(updated); }}>Refund</button>

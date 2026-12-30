@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { getAdminUsage, getAdminUsageForNote, exportAdminUsageCsv } from '../../services/adminService';
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+// Usage rows are deleted after this many days, so the server refuses wider ranges.
+const RETENTION_DAYS = 180;
 const formatTime = (seconds: number) => {
   const s = Math.max(0, Math.round(seconds || 0));
   const h = Math.floor(s / 3600);
@@ -74,15 +76,18 @@ const AdminUsage: React.FC = () => {
     }
   };
 
+  const toMs = Date.parse(`${to}T00:00:00Z`);
+  const minFrom = Number.isNaN(toMs) ? undefined : isoDay(new Date(toMs - RETENTION_DAYS * 86400000));
   const totals = data?.totals;
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 overflow-auto">
       <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end">
         <h3 className="text-lg font-semibold">Usage</h3>
-        <label className="text-xs text-slate-500">From <input type="date" aria-label="From" className="rounded border border-slate-200 px-2 py-1 text-sm" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="text-xs text-slate-500">From <input type="date" aria-label="From" min={minFrom} className="rounded border border-slate-200 px-2 py-1 text-sm" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="text-xs text-slate-500">To <input type="date" aria-label="To" className="rounded border border-slate-200 px-2 py-1 text-sm" value={to} onChange={(e) => setTo(e.target.value)} /></label>
         <button onClick={download} className="rounded bg-emerald-600 px-3 py-1 text-sm text-white">Export CSV</button>
       </div>
+      <p className="mb-3 text-xs text-slate-500">Usage data is kept for {RETENTION_DAYS} days.</p>
       {error && <p className="mb-3 text-sm text-rose-600">{error}</p>}
       {totals && (
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
